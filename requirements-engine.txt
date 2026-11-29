@@ -1,2 +1,8 @@
 pdf2zh-next==2.10.2
 babeldoc==0.7.1
+# Known compatible with the PDF2zh 2.10.x GUI dependencies. Unconstrained
+# pip resolution otherwise downloads multiple 50 MB Gradio wheels.
+gradio==5.35.0
+gradio-pdf==0.0.22
+pydantic==2.11.10
+fastapi==0.162.7
