@@ -1,0 +1,50 @@
+name: Desktop
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+      - name: Get relocatable Python
+        run: uv python install 3.12.13
+      - name: Build and launch native desktop app
+        shell: bash
+        run: |
+          PY="$(uv python find --managed-python 3.12.13)"
+          "$PY" -I tools/build.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.os }}
+          path: dist/*
+          if-no-files-found: error
+      - name: Verify both engine environments
+        shell: bash
+        env:
+          PYTHONUTF8: "1"
+          PAPER_TRANSLATE_CI: "1"
+        run: |
+          PY="$(uv python find --managed-python 3.12.13)"
+          "$PY" tools/verify_engines.py
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: packages
+          merge-multiple: true
+      - name: Release desktop downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" packages/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "Paper Translate $GITHUB_REF_NAME" --notes "Windows x64 与 Apple Silicon macOS 独立桌面应用。解压后打开 Paper Translate。"
