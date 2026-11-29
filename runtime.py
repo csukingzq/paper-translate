@@ -67,16 +67,23 @@ def prepare(recognition):
 def run():
     request = json.load(sys.stdin)
     recognition = request.pop("recognition")
+    preferences = request.pop("settings")
+    model_config(preferences)
     request.update(dataDir=str(DATA), configPath=str(CONFIG), events=True)
+    for name in ("API_KEY", "MODEL", "BASE_URL", "LANG_IN", "LANG_OUT"):
+        os.environ.pop("DSH_PDF_" + name, None)
     os.environ.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8", DSH_PDF_RUNTIME_DIR=str(DATA / "runtime"))
-    with exclusive(DATA):
+    # Hold the application lock until both stages finish. A second window
+    # must not change the endpoint/key while an active job is reading them.
+    with exclusive(DATA / "jobs"):
+        save_config(preferences)
         prepare(False)
         if recognition:
             prepare(True)
-    script = APP / "work" / ("mineru_cli.py" if recognition else "cli.py")
-    completed = subprocess.run([str(engine_python(False)), "-u", str(script)],
-                               input=json.dumps(request).encode())
-    return completed.returncode
+        script = APP / "work" / ("mineru_cli.py" if recognition else "cli.py")
+        completed = subprocess.run([str(engine_python(False)), "-u", str(script)],
+                                   input=json.dumps(request).encode())
+        return completed.returncode
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from runtime import APP, CONFIG, DATA, WINDOWS, model_config, save_config
+from runtime import APP, CONFIG, DATA, WINDOWS, model_config
 from cache_ops import cache_list, clear_cache
 from cli import exclusive
 from pages import parse
@@ -90,8 +90,8 @@ class Window:
             if not values["outputDir"]:
                 raise ValueError("请选择输出目录。")
             model_config(values)
-            save_config(values)
             request={key:values[key] for key in ("pdf","pages","outputDir","recognition")}
+            request["settings"]=values
             exe=Path(sys.executable).with_name("python.exe") if WINDOWS else Path(sys.executable)
             self.process=subprocess.Popen([str(exe),"-u",str(APP/"runtime.py")],stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,stderr=subprocess.PIPE,encoding="utf-8",errors="replace",
