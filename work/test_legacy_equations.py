@@ -30,3 +30,55 @@ class LegacyEquationTest(unittest.TestCase):
         self.assertTrue(any((82,31) in rect for rect in prose))
         add('adjacent prose', 'TimesNewRoman', 43, 29, 25)
         self.assertEqual(equation_regions(page),[])
+
+    def test_display_regions_in_native_pdfs_and_stub_outputs(self):
+        for variant in ('centered', 'aligned', 'mixed', 'columns'):
+            with self.subTest(variant=variant), pymupdf.open() as doc:
+                page = doc.new_page(width=520, height=420)
+                page.insert_text((30, 45), 'Samples: 12.5, 3 and 8.')
+                page.insert_text((30, 72), 'We set x = 2 in this experiment.')
+                page.insert_text((30, 175), 'Results follow.')
+                if variant == 'mixed':
+                    for x,y,text,font,size in [(222,115,'=', 'helv',12),
+                                               (242,110,'1','tiro',9),
+                                               (242,122,'y','tiit',10),
+                                               (201,115,'x','tiit',12),
+                                               (208,109,'2','tiro',8)]:
+                        page.insert_text((x,y),text,fontname=font,fontsize=size)
+                    page.draw_line((238,113),(251,113))
+                else:
+                    page.insert_text((90 if variant == 'columns' else 201,115),'x = y + 2')
+                if variant == 'aligned':
+                    page.insert_text((201,140),'z = x - 1')
+                if variant == 'columns':
+                    page.insert_text((310,115),'The second column continues.')
+                page.insert_text((400,140 if variant == 'aligned' else 115),'(A.2)')
+                doc = page.parent
+                layout = NS(names=['plain text','isolate_formula'],
+                            boxes=[NS(cls=0,conf=.8,xyxy=tuple(page.rect))])
+                self.assertEqual(protect_equations(layout,page), 2 if variant=='aligned' else 1)
+                guards = [pymupdf.Rect(b.xyxy) for b in layout.boxes if b.cls==1]
+
+                def glyphs(page):
+                    return [(c['c'],tuple(c['origin'])) for b in page.get_text('rawdict')['blocks']
+                            for line in b.get('lines',[]) for s in line['spans'] for c in s['chars']
+                            if any(g.contains(pymupdf.Point(c['origin'])) for g in guards)]
+
+                original = glyphs(page)
+                self.assertGreaterEqual(len(original), 5)
+                for block in page.get_text('dict')['blocks']:
+                    for line in block.get('lines',[]):
+                        for span in line['spans']:
+                            if any(word in span['text'] for word in ('Samples','experiment','column','(A.2)')):
+                                self.assertTrue(all(not g.intersects(span['bbox']) for g in guards))
+                # Deterministic output at the layout boundary. Replace one prose
+                # line selected from plain-text boxes, then serialize and reopen.
+                prose = page.search_for('Results follow.')[0]
+                self.assertTrue(any(b.cls==0 and pymupdf.Rect(b.xyxy).contains(prose) for b in layout.boxes))
+                page.add_redact_annot(prose)
+                page.apply_redactions(graphics=0,images=0)
+                page.insert_text((30,175),'Translated.')
+                with pymupdf.open(stream=doc.tobytes(),filetype='pdf') as output:
+                    self.assertEqual(glyphs(output[0]),original)
+                    self.assertTrue(output[0].search_for('Translated.'))
+                    self.assertFalse(output[0].search_for('Results follow.'))
