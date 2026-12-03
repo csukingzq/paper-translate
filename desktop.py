@@ -27,7 +27,17 @@ class Window:
         root.geometry("900x590")
         root.minsize(360, 320)
         top = self.header(root, "Paper Translate")
-        ttk.Button(top, text="文档缓存", command=self.caches).pack(side="right")
+        cache = ttk.Button(top, text="文档缓存", width=0, command=self.caches)
+        title = top.winfo_children()[0]
+        title.pack_forget()
+        top.columnconfigure(0, weight=1)
+        title.grid(row=0, column=0, sticky="w")
+
+        def position_cache(event):
+            compact = event.width < title.winfo_reqwidth() + cache.winfo_reqwidth() + 52
+            cache.grid(row=int(compact), column=int(not compact), sticky="w" if compact else "e")
+
+        top.bind("<Configure>", position_cache)
         # The whole workspace can scroll on small displays and at large text sizes.
         scroll = ttk.Scrollbar(root, orient="vertical")
         scroll.pack(side="right", fill="y")
@@ -54,11 +64,11 @@ class Window:
             ttk.Label(panel, text=label).grid(row=row, column=0, columnspan=2,
                                               sticky="w", pady=(8, 3))
             var = self.values[key] = tk.StringVar(value=config.get(key, default))
-            widget = ttk.Entry(panel, width=1, textvariable=var, show="•" if secret else "")
+            widget = ttk.Entry(panel, width=1, font=self.normal, textvariable=var, show="•" if secret else "")
             widget.grid(row=row+1, column=0, columnspan=1 if action else 2, sticky="ew")
             if action:
                 caption, command = action
-                ttk.Button(panel, text=caption, command=command).grid(
+                ttk.Button(panel, text=caption, width=0, command=command).grid(
                     row=row+1, column=1, padx=(6, 0))
 
         source = section("源文件与输出")
@@ -70,7 +80,7 @@ class Window:
               action=("浏览…", self.folder))
         api = section("引擎与接口")
         ttk.Label(api, text="翻译引擎").grid(row=1, sticky="w", pady=(8, 3))
-        self.engine = ttk.Combobox(api, state="readonly", width=1,
+        self.engine = ttk.Combobox(api, state="readonly", width=1, font=self.normal,
                                    values=["PDF2zh（推荐）", "MinerU Standard → PDF2zh（扫描件）"])
         self.engine.current(int(bool(config.get("recognition"))))
         self.engine.grid(row=2, column=0, columnspan=2, sticky="ew")
@@ -88,12 +98,26 @@ class Window:
         self.progress = ttk.Progressbar(task, maximum=100)
         self.progress.grid(row=1, sticky="ew", pady=(8, 12))
         bar = ttk.Frame(task, style="Panel.TFrame")
-        bar.grid(row=2, sticky="w")
+        bar.grid(row=2, sticky="ew")
         self.start = ttk.Button(bar, text="开始翻译", style="Primary.TButton", command=self.translate)
         self.stop = ttk.Button(bar, text="取消", command=self.cancel, state="disabled")
         self.open = ttk.Button(bar, text="打开成果", command=self.open_output, state="disabled")
-        for button in (self.start, self.stop, self.open):
-            button.pack(side="left", padx=(0, 6))
+        buttons = (self.start, self.stop, self.open)
+        for button in buttons:
+            button.configure(width=0)
+
+        def position_buttons(event):
+            row = column = occupied = 0
+            for button in buttons:
+                width = button.winfo_reqwidth() + 6
+                if occupied and occupied + width > event.width:
+                    row += 1
+                    column = occupied = 0
+                button.grid(row=row, column=column, sticky="w", padx=(0, 6), pady=(2, 0))
+                occupied += width
+                column += 1
+
+        bar.bind("<Configure>", position_buttons)
 
         def layout(event):
             canvas.itemconfigure(page, width=event.width)
