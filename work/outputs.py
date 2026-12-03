@@ -66,12 +66,19 @@ def _move(source, target):
     return target
 
 
-def collect(prepared, result, meta):
-    """Collect only the PDFs; tolerate engines that omit the dual output."""
+def collect(prepared, result, meta, *, output_format=None):
+    """Require explicitly selected formats; retain partial-result support for legacy requests."""
     run_dir = Path(prepared['run_dir'])
     stem = prepared['stem']
-    mono = _move(result.get('mono'), run_dir / f'{stem}-mono.pdf')
-    dual = _move(result.get('dual'), run_dir / f'{stem}-dual.pdf')
+    formats = ('mono', 'dual') if output_format in (None, 'both') else (output_format,)
+    paths = {kind: result.get(kind) for kind in formats}
+    if output_format is not None:
+        for kind, path in paths.items():
+            if (not path or not Path(path).is_file() or
+                    not Path(path).resolve().is_relative_to(Path(prepared['engine_dir']).resolve())):
+                raise RuntimeError(f'翻译进程未生成所选 PDF（{kind}）。')
+    mono = _move(paths.get('mono'), run_dir / f'{stem}-mono.pdf')
+    dual = _move(paths.get('dual'), run_dir / f'{stem}-dual.pdf')
     if not mono and not dual:
         raise RuntimeError('翻译进程结束但未生成 PDF。' + (('\n引擎输出：' + result['tail']) if result.get('tail') else ''))
     _cleanup(prepared)

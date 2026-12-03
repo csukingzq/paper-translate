@@ -68,6 +68,7 @@ def settings_from(request):
     }
     host = engine_config.host_request(config, request, prepared)
     Path(host['engine_dir']).mkdir(parents=True, exist_ok=True)
+    mode = engine_config.output_format(request)
     settings = SettingsModel(
         basic=BasicSettings(input_files={host['input']}),
         translation=TranslationSettings(
@@ -81,8 +82,8 @@ def settings_from(request):
         pdf=PDFSettings(
             pages=None if host['pages'] == 'all' else host['pages'],
             only_include_translated_page=host['pages'] != 'all',
-            no_dual=False,
-            no_mono=False,
+            no_dual=(mode == 'mono'),
+            no_mono=(mode == 'dual'),
             watermark_output_mode='no_watermark',
             translate_table_text=False,
             formular_font_pattern=host['formular_font_pattern'],

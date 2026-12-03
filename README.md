@@ -3,7 +3,7 @@
 
 从本私有仓库的 Releases 下载对应系统的压缩包。Windows 请先完整解压，双击 Paper Translate.exe。Mac 请解压，把 Paper Translate.app 拖入「应用程序」后打开。当前构建未购买代码签名或 Apple 公证，系统可能要求在「隐私与安全性」确认打开。
 
-选择 PDF，填入兼容 OpenAI 的接口地址、模型名称与 API 密钥，选择输出位置后开始翻译。页码支持 `all`、`2-4` 或 `1,3,5`。PDF2zh 输出译文和双语 PDF。MinerU Standard 先在本机识别扫描件，另附识别版 PDF。首用需联网安装对应的运行环境并下载缺失模型，请预留数 GB 磁盘空间。识别使用本地计算，翻译文本发送到你配置的接口并按服务商规则计费。
+选择 PDF，填入兼容 OpenAI 的接口地址、模型名称与 API 密钥，选择输出位置后开始翻译。页码支持 `all`、`2-4` 或 `1,3,5`。在「输出格式」可选单语译文（mono）、双语对照（dual）或两种都生成，默认生成两种。MinerU Standard 先在本机识别扫描件，另附识别版 PDF。首用需联网安装对应的运行环境并下载缺失模型，请预留数 GB 磁盘空间。识别使用本地计算，翻译文本发送到你配置的接口并按服务商规则计费。
 
 设置、密钥（当前用户配置文件明文）及文档缓存位于 Windows 的 `%LOCALAPPDATA%/Paper Translate`、macOS 的 `~/Library/Application Support/Paper Translate`。可在「文档缓存」中逐项清理，成果保存在所选输出目录。
 

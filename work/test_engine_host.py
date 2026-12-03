@@ -61,6 +61,8 @@ async def do_translate_async_stream(settings, file):
         'lang_out': settings.translation.lang_out,
         'pages': settings.pdf.pages,
         'selected_only': settings.pdf.only_include_translated_page,
+        'no_mono': settings.pdf.no_mono,
+        'no_dual': settings.pdf.no_dual,
         'pool': settings.translation.pool_max_workers,
         'qps': settings.translation.qps,
         'watermark': settings.pdf.watermark_output_mode,
@@ -170,6 +172,13 @@ class EngineHostTest(unittest.TestCase):
             used = json.loads(record.read_text('utf-8'))
             self.assertIsNone(used['pages'])
             self.assertFalse(used['selected_only'])
+            self.assertFalse(used['no_mono'] or used['no_dual'])
+            for mode in ('dual', 'mono', 'both'):
+                result, _ = run_host({**request, 'outputFormat': mode}, fake, record)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                used = json.loads(record.read_text('utf-8'))
+                self.assertEqual(used['no_mono'], mode == 'dual')
+                self.assertEqual(used['no_dual'], mode == 'mono')
 
     def test_host_reads_environment_config(self):
         with tempfile.TemporaryDirectory() as tmp:

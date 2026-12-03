@@ -78,6 +78,14 @@ class Window:
             row=5, column=0, columnspan=2, sticky="w", pady=(3, 0))
         field(source, 6, "输出目录", "outputDir", str(Path.home() / "Documents/Paper Translate"),
               action=("浏览…", self.folder))
+        self.format_modes = ("both", "mono", "dual")
+        ttk.Label(source, text="输出格式").grid(row=8, column=0, columnspan=2,
+                                               sticky="w", pady=(8, 3))
+        self.format_box = ttk.Combobox(source, state="readonly", width=1, font=self.normal,
+                                       values=("两种都生成", "单语译文（mono）", "双语对照（dual）"))
+        saved = config.get("outputFormat", "both")
+        self.format_box.current(self.format_modes.index(saved) if saved in self.format_modes else 0)
+        self.format_box.grid(row=9, column=0, columnspan=2, sticky="ew")
         api = section("引擎与接口")
         ttk.Label(api, text="翻译引擎").grid(row=1, sticky="w", pady=(8, 3))
         self.engine = ttk.Combobox(api, state="readonly", width=1, font=self.normal,
@@ -203,6 +211,7 @@ class Window:
         if self.process:
             return
         values={key:var.get().strip() for key,var in self.values.items()}
+        values["outputFormat"] = self.format_modes[self.format_box.current()]
         values["recognition"]=self.engine.current()==1
         try:
             source=Path(values["pdf"])
@@ -212,7 +221,7 @@ class Window:
             if not values["outputDir"]:
                 raise ValueError("请选择输出目录。")
             model_config(values)
-            request={key:values[key] for key in ("pdf","pages","outputDir","recognition")}
+            request={key:values[key] for key in ("pdf","pages","outputDir","recognition","outputFormat")}
             request["settings"]=values
             exe=Path(sys.executable).with_name("python.exe") if WINDOWS else Path(sys.executable)
             self.process=subprocess.Popen([str(exe),"-u",str(APP/"runtime.py")],stdin=subprocess.PIPE,

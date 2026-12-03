@@ -84,6 +84,13 @@ def language(config, name, fallback):
     return value
 
 
+def output_format(request):
+    mode = request.get("outputFormat", "both")
+    if mode not in ("both", "mono", "dual"):
+        raise ValueError("输出格式必须是 both、mono 或 dual。")
+    return mode
+
+
 def workers(request):
     value = request.get('workers')
     if value is None or value == '':

@@ -83,6 +83,20 @@ class MineruPipelineTests(unittest.TestCase):
         self.assertFalse(cache_ops.cache_list(self.root))
 
     @patch('cli.engine_version', return_value='2.10.2')
+    def test_selected_translation_format_after_recognition(self, _):
+        import engine
+        with patch.object(mineru_cli, 'run_worker', side_effect=self.worker), patch.object(
+                engine, 'run', side_effect=self.engine) as translate:
+            for mode in ('dual', 'mono', 'both'):
+                self.args['outputFormat'] = mode
+                result = self.run_pipeline()
+                self.assertEqual(translate.call_args.args[0]['outputFormat'], mode)
+                self.assertEqual(bool(result['output']), mode != 'dual')
+                self.assertEqual(bool(result['dual']), mode != 'mono')
+                self.assertTrue(Path(result['mineru']).is_file())
+            self.assertEqual(self.worker_calls, 1)
+
+    @patch('cli.engine_version', return_value='2.10.2')
     def test_standard_does_not_reuse_basic_recognition(self, _):
         import engine
         with patch.object(mineru_cli, 'run_worker', side_effect=self.worker), patch.object(engine, 'run', side_effect=self.engine):
