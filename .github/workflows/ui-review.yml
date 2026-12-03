@@ -9,7 +9,6 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     env:
-      PAPER_TRANSLATE_HOME: ${{ runner.temp }}/paper-ui-review
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
@@ -20,6 +19,8 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install Pillow
       - run: python review_desktop.py
+        env:
+          PAPER_TRANSLATE_HOME: ${{ runner.temp }}/paper-ui-review
       - uses: actions/upload-artifact@v4
         if: always()
         with:
