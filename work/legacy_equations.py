@@ -4,7 +4,7 @@ import re
 
 import pymupdf
 
-FUNCTIONS = {'sin', 'cos', 'tan', 'cot', 'exp', 'log', 'lim', 'ln', 'max', 'min', 'det', 'Rg'}
+FUNCTIONS = {'sin', 'cos', 'tan', 'cot', 'exp', 'log', 'lim', 'ln', 'max', 'min', 'det', 'Rg', 'arg'}
 LABEL = re.compile(r'\s*\((?:[A-Z]\.)?\d+(?:\.\d+)*[a-z]?\)\s*')
 
 
@@ -19,7 +19,12 @@ def display_regions(spans):
         if LABEL.fullmatch(text) or not allowed.fullmatch(text):
             return False
         words = re.findall(r'[^\W\d_]+', text, re.UNICODE)
-        return all(len(w) == 1 or w in FUNCTIONS for w in words)
+        # Function applications may carry arbitrary operator names. A short
+        # run in a TeX math-italic face may also encode a product such as QK.
+        math_italic = re.search(r'(?:CMMI|LMMathItalic)', s['font'], re.I)
+        return all(len(w) == 1 or w in FUNCTIONS or
+                   re.search(r'(?<!\w)' + re.escape(w) + r'\(', text) or
+                   math_italic and len(w) <= 3 for w in words)
 
     candidates = [i for i, span in enumerate(spans) if math_span(span)]
     regions = []
@@ -35,12 +40,12 @@ def display_regions(spans):
             i = pending.pop()
             a = boxes[i]
             for j in candidates:
-                if j in group or abs(spans[j]['origin'][1] - baseline) > 1.15 * em:
+                if j in group or abs(spans[j]['origin'][1] - baseline) > 1.45 * em:
                     continue
                 b = boxes[j]
                 dx = max(a.x0-b.x1, b.x0-a.x1, 0)
                 dy = max(a.y0-b.y1, b.y0-a.y1, 0)
-                if dx <= 1.25 * em and dy <= .3 * em:
+                if dx <= 1.25 * em and dy <= .65 * em:
                     group.add(j)
                     pending.append(j)
         text = ''.join(spans[i]['text'] for i in sorted(group, key=lambda i: boxes[i].x0))
