@@ -131,6 +131,8 @@ def translate(request, data_dir, config_path, on_progress, *, cache_source=None,
     import pages
     import pymupdf
 
+    mode = engine_config.output_format(request)
+
     source = Path(request['pdf']).expanduser().resolve()
     if not source.is_file() or source.suffix.lower() != '.pdf':
         raise ValueError('找不到指定的 PDF 文件。')
@@ -218,6 +220,7 @@ def translate(request, data_dir, config_path, on_progress, *, cache_source=None,
                 'workers': request.get('workers'),
                 'formular_font_pattern': pattern,
                 'math_compatibility': math_compatibility,
+                'outputFormat': mode,
                 'structured_layout': True,
                 'preserve_formula_offsets': mt2,
             }, on_progress)
@@ -230,7 +233,7 @@ def translate(request, data_dir, config_path, on_progress, *, cache_source=None,
                 'base_url': model['base_url'],
                 'diagnostics': diagnostics,
                 'warnings': warnings,
-            })
+            }, output_format=request.get('outputFormat'))
         except BaseException:
             # Do not leave a full PDF copy behind for a failed run.
             if prepared_output:

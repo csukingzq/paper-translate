@@ -10,7 +10,7 @@ import tempfile
 APP = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP / "work"))
 from cli import exclusive
-from engine_config import model_config
+from engine_config import model_config, output_format
 
 WINDOWS = os.name == "nt"
 DATA = Path(os.environ.get("PAPER_TRANSLATE_HOME") or (
@@ -69,6 +69,7 @@ def run():
     recognition = request.pop("recognition")
     preferences = request.pop("settings")
     model_config(preferences)
+    preferences["outputFormat"] = output_format(request)
     request.update(dataDir=str(DATA), configPath=str(CONFIG), events=True)
     for name in ("API_KEY", "MODEL", "BASE_URL", "LANG_IN", "LANG_OUT"):
         os.environ.pop("DSH_PDF_" + name, None)

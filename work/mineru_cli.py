@@ -78,6 +78,7 @@ def translate(request, data_dir, config_path, on_progress=None):
     # Validate the paid stage before spending time on local recognition.
     engine_config.model_config(cli.load_config(config_path))
     engine_config.workers(request)
+    engine_config.output_format(request)
     if not cli.engine_version():
         raise ValueError('未安装 PDF2zh，请先点击“一键准备环境”。')
     output_dir = Path(request.get('outputDir') or data_dir / 'outputs').expanduser().resolve()

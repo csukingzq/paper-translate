@@ -66,6 +66,23 @@ class OutputTest(unittest.TestCase):
         self.assertTrue(result['output'])
         self.assertEqual(result['dual'], '')
 
+    def test_selected_format_requires_current_run_before_moving_any_file(self):
+        prepared = outputs.prepare(self.root / 'out', self.source)
+        previous = self.root / 'other-run-dual.pdf'
+        previous.write_bytes(b'previous result')
+        prepared['engine_dir'].mkdir()
+        mono = prepared['engine_dir'] / 'mono.pdf'
+        mono.write_bytes(b'current result')
+        result = {'mono': str(mono), 'dual': str(previous)}
+        for mode in ('both', 'dual'):
+            with self.assertRaisesRegex(RuntimeError, 'dual'):
+                outputs.collect(prepared, result, {}, output_format=mode)
+            self.assertTrue(mono.exists())
+        only = outputs.collect(prepared, result, {}, output_format='mono')
+        self.assertEqual(only['dual'], '')
+        self.assertEqual(Path(only['output']).read_bytes(), b'current result')
+        self.assertEqual(previous.read_bytes(), b'previous result')
+
     def test_collect_fails_without_pdfs(self):
         prepared = outputs.prepare(self.root / 'out', self.source)
         with self.assertRaisesRegex(RuntimeError, '未生成 PDF'):
