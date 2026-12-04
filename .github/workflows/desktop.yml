@@ -2,6 +2,8 @@ name: Desktop
 on:
   push:
     tags: ['v*']
+    branches: [main]
+    paths: ['release-notes/v0.1.1.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,12 +38,13 @@ jobs:
           PY="$(uv python find --managed-python 3.12.13)"
           "$PY" tools/verify_engines.py
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: package-*
@@ -50,4 +53,23 @@ jobs:
       - name: Release desktop downloads
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" packages/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "Paper Translate $GITHUB_REF_NAME" --notes "Windows x64 与 Apple Silicon macOS 独立桌面应用。解压后打开 Paper Translate。"
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          target=(--verify-tag)
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            tag=v0.1.1
+            target=(--target "$GITHUB_SHA")
+            if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+              echo "Tag $tag already exists; refusing to publish over it."
+              exit 1
+            fi
+          fi
+          win=packages/Paper-Translate-Windows-x64.zip
+          mac=packages/Paper-Translate-macOS-arm64.tar.gz
+          test -s "$win" && test -s "$mac"
+          notes=(--generate-notes)
+          if [[ -f "release-notes/$tag.md" ]]; then
+            notes=(--notes-file "release-notes/$tag.md")
+          fi
+          gh release create "$tag" "$win" "$mac" --repo "$GITHUB_REPOSITORY" "${target[@]}" --title "Paper Translate $tag" "${notes[@]}"
