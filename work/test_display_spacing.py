@@ -92,3 +92,13 @@ class DisplaySpacingTests(unittest.TestCase):
                 NS(cls=0, xyxy=(265, 110, 390, 130), conf=.9)])
             self.assertEqual(protect_equations(layout, page), 0)
             self.assertEqual(len(spacing.neighbors(layout)), 1)
+
+    def test_trailing_subscript_follows_ink_but_stops_before_next_column(self):
+        group = {0}
+        log = [('fill-text', fitz.Rect(*coords)) for coords in (
+            (498, 210, 506, 220), (503, 215, 509, 222), (511, 212, 515, 220))]
+        spacing._include_overhang(group, log, set(), fitz.Rect(108, 188, 504, 297))
+        self.assertEqual(group, {0, 1})
+        group = {0}
+        spacing._include_overhang(group, log, {1}, fitz.Rect(108, 188, 504, 297))
+        self.assertEqual(group, {0})

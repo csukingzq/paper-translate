@@ -27,6 +27,29 @@ def _center(r):
     return ((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)
 
 
+def _include_overhang(group, log, fixed, band):
+    """A trailing superscript or nested subscript can hang past the column.
+
+    Only follow adjacent paint operations with touching glyphs. A wider
+    rectangular selection could pull in an independent adjacent column.
+    """
+    for step in (-1, 1):
+        for index in list(group):
+            if index + step in group or log[index][0] != 'fill-text':
+                continue
+            while 0 <= index + step < len(log):
+                other = index + step
+                kind, r = log[other]
+                x, y = _center(r)
+                if (other in group or other in fixed or kind != 'fill-text'
+                        or not band.y0 <= y < band.y1
+                        or not (band.x0 - 10 < x < band.x0 or band.x1 <= x < band.x1 + 10)
+                        or not log[index][1].intersects(r)):
+                    break
+                group.add(other)
+                index = other
+
+
 def _plan(source, page, pairs, offset):
     # get_bboxlog includes a one-point margin around visible text, unlike
     # font ascenders/descenders which can be several lines high in CMEX.
@@ -57,6 +80,7 @@ def _plan(source, page, pairs, offset):
         band = paragraph + (-3, -8, 3, 0)
         group = {i for i, (kind, r) in enumerate(log)
                  if i not in fixed and _center(r) in band and _center(r)[1] >= bottom}
+        _include_overhang(group, log, fixed, band)
         if (not group or group & moves.keys() or
                 any(log[i][0] != 'fill-text' and not (
                     log[i][0] in ('fill-path', 'fill-imgmask', 'stroke-path')
@@ -66,7 +90,7 @@ def _plan(source, page, pairs, offset):
         ink = fitz.Rect()
         for i in group:
             ink |= log[i][1]
-        if ink.is_empty or ink.x0 < band.x0 - 6 or ink.x1 > band.x1 + 6:
+        if ink.is_empty or ink.x0 < band.x0 - 12 or ink.x1 > band.x1 + 12:
             continue
         if not any(i in group and kind == 'fill-text' and r.intersects(formula)
                    and r.y0 < bottom for i, (kind, r) in enumerate(log)):
