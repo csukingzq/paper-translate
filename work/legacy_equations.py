@@ -108,12 +108,80 @@ def equation_regions(native):
     return legacy + [box for box in displays if not any(box.intersects(old) for old in legacy)]
 
 
+def missed_displays(result, native):
+    """Recover numbered displays when the model found only their caption.
+
+    An aligned continuation may start with '=', and a multiline expression
+    may have its number halfway between rows. Bound the search by neighboring
+    layout blocks in the same column, then check the native text layer.
+    """
+    boxes = [(result.names[b.cls], pymupdf.Rect(tuple(map(float, b.xyxy))))
+             for b in result.boxes]
+    labels = [r for kind, r in boxes if kind == 'formula_caption']
+    if not labels:
+        return []
+    flags = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+    lines = [line for block in native.get_text('dict', flags=flags)['blocks']
+             for line in block.get('lines', [])]
+    recovered = []
+    for label in labels:
+        center = (label.y0 + label.y1) / 2
+        if not any(LABEL.fullmatch(''.join(s['text'] for s in line['spans']))
+                   and label.intersects(line['bbox']) for line in lines):
+            continue
+        # Infer the left edge from full lines ending at this number's margin.
+        nearby = [r for kind, r in boxes if kind == 'plain text'
+                  and abs(r.x1 - label.x1) < 16 and r.width > 80]
+        if not nearby:
+            continue
+        left = min(nearby, key=lambda r: min(abs(r.y0-center), abs(r.y1-center))).x0 - 4
+        top, bottom = center - 4*label.height, center + 4*label.height
+        for kind, r in boxes:
+            if kind == 'formula_caption' or r.x1 <= left or r.x0 >= label.x0:
+                continue
+            if r.y1 <= center:
+                top = max(top, r.y1)
+            elif r.y0 >= center:
+                bottom = min(bottom, r.y0)
+            else:
+                # Already detected, or a caption in a figure/table/paragraph.
+                top = bottom
+                break
+        if bottom - top < label.height:
+            continue
+        spans = [s for line in lines for s in line['spans'] if s['text'].strip()
+                 and top < s['origin'][1] < bottom
+                 and left < s['origin'][0] < label.x0 - 2]
+        text = ' '.join(s['text'] for s in spans)
+        if (not re.search(r'[=≈≡≤≥∝]', text) or not re.search(r'[^\W\d_]', text)
+                or any(w not in FUNCTIONS for w in re.findall(r'[a-zA-Z]{3,}', text))
+                or re.search(r'[一-龥]', text)):
+            continue
+        region = pymupdf.Rect()
+        for s in spans:
+            region |= pymupdf.Rect(s['bbox'])
+        # Font metrics for extensible braces and integrals can be too tall
+        # or too short. Reserve the whole free vertical band, excluding labels.
+        region = pymupdf.Rect(region.x0 - 1, top, min(region.x1 + 1, label.x0 - 1), bottom)
+        if (region.y0 <= center <= region.y1 and region.width > label.height
+                and not any(region.intersects(old) for old in recovered)):
+            recovered.append(region)
+    return recovered
+
+
 def protect_equations(result, native):
     items = result.names.items() if isinstance(result.names, dict) else enumerate(result.names)
     formula = next((key for key, name in items if name == 'isolate_formula'), None)
     if formula is None or not result.boxes:
         return 0
-    regions = equation_regions(native)
+    # A limit like i=1 under a large product is itself a short relation.
+    # Do not give a fragment priority over a complete detector prediction.
+    existing = [pymupdf.Rect(tuple(map(float, b.xyxy))) for b in result.boxes if b.cls == formula]
+    recovered = missed_displays(result, native)
+    regions = recovered + [r for r in equation_regions(native)
+               if not any(r.intersects(box) for box in recovered)
+               if not any(e.height > 2 * r.height and
+                          (r & e).get_area() > .8 * r.get_area() for e in existing)]
     if not regions:
         return 0
     # Reserve formula geometry. Split intersecting text boxes so prose on

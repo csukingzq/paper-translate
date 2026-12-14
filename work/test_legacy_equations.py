@@ -82,3 +82,29 @@ class LegacyEquationTest(unittest.TestCase):
                     self.assertEqual(glyphs(output[0]),original)
                     self.assertTrue(output[0].search_for('Translated.'))
                     self.assertFalse(output[0].search_for('Results follow.'))
+
+    def test_caption_recovers_both_rows_without_crossing_columns(self):
+        from legacy_equations import missed_displays
+        with pymupdf.open() as doc:
+            page = doc.new_page(width=500, height=400)
+            page.insert_text((20, 115), 'Unrelated prose on the left')
+            page.insert_text((270, 84), 'A derivation follows.')
+            page.insert_text((276, 106), 'L = E[x]')
+            page.insert_text((331, 131), '- log q(y)')
+            page.insert_text((457, 118), '(17)')
+            page.insert_text((270, 161), 'The result is positive.')
+            layout = NS(names=['plain text', 'isolate_formula', 'formula_caption'], boxes=[
+                NS(cls=0, xyxy=(18, 78, 225, 175), conf=.95),
+                NS(cls=0, xyxy=(268, 72, 477, 90), conf=.95),
+                NS(cls=0, xyxy=(268, 145, 477, 166), conf=.95),
+                NS(cls=2, xyxy=(455, 107, 479, 121), conf=.95)])
+            region, = missed_displays(layout, page)
+            self.assertTrue(region.contains(page.search_for('L = E[x]')[0]))
+            self.assertTrue(region.contains(page.search_for('- log q(y)')[0]))
+            self.assertFalse(region.intersects(page.search_for('(17)')[0]))
+            self.assertGreater(region.x0, 260)
+            self.assertEqual(protect_equations(layout, page), 1)
+            self.assertEqual(missed_displays(layout, page), [])
+            layout.boxes.pop(0)
+            page.insert_text((278, 119), 'where x is fixed')
+            self.assertEqual(missed_displays(layout, page), [])

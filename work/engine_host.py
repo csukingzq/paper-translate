@@ -170,6 +170,7 @@ async def translate_math(settings, host, math_compatibility=True, preserve_formu
     async for event in async_translate(config):
         if event.get('type') == 'finish':
             event['diagnostics'] = model.diagnostics()
+            event['spacing_pairs'] = model.spacing_pairs
             event['diagnostics']['invalidTextRetries'] = config.translator.retries + (
                 0 if same_translator else config.term_extraction_translator.retries)
             event['token_usage'] = {
@@ -202,6 +203,21 @@ def finish(event, host):
     result = event.get('translate_result')
     mono = getattr(result, 'no_watermark_mono_pdf_path', None) or getattr(result, 'mono_pdf_path', None)
     dual = getattr(result, 'no_watermark_dual_pdf_path', None) or getattr(result, 'dual_pdf_path', None)
+    layouts = event.get('spacing_pairs')
+    if layouts:
+        import display_spacing
+        import pages
+        import pymupdf
+        with pymupdf.open(host['input']) as source:
+            indices = pages.page_indices(host['pages'], len(source))
+        for mode, path in [('mono', mono), ('dual', dual)]:
+            if path:
+                try:
+                    count = display_spacing.repair(host['input'], indices, layouts, path, mode == 'dual')
+                    event['diagnostics'][mode + 'SpacingPages'] = count
+                except Exception as exc:
+                    # An optional correction must not discard a completed translation.
+                    event['diagnostics'][mode + 'SpacingError'] = type(exc).__name__
     payload = {
         'type': 'result',
         'mono': str(mono) if mono else None,

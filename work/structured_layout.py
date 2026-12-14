@@ -8,6 +8,7 @@ import copy
 import re
 import statistics
 from legacy_equations import protect_equations
+from display_spacing import neighbors
 
 
 def split_structured_text(result, native):
@@ -71,6 +72,7 @@ class StructuredLayoutModel:
         self.corrected_pages = set()
         self.corrected_blocks = 0
         self.equation_regions = 0
+        self.spacing_pairs = {}
 
     @property
     def stride(self):
@@ -82,6 +84,9 @@ class StructuredLayoutModel:
             if not native.rotation:
                 changed = split_structured_text(result, native)
                 self.equation_regions += protect_equations(result, native)
+                pairs = neighbors(result)
+                if pairs:
+                    self.spacing_pairs[page.page_number] = pairs
                 if changed:
                     self.corrected_pages.add(page.page_number + 1)
                     self.corrected_blocks += changed

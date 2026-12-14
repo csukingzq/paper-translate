@@ -42,8 +42,8 @@ with tempfile.TemporaryDirectory() as scratch:
         launcher.chmod(0o755)
         (folder/"Contents/Info.plist").write_bytes(plistlib.dumps(dict(
             CFBundleIdentifier="com.csukingzq.papertranslate",CFBundleExecutable="PaperTranslate",
-            CFBundleName="Paper Translate",CFBundlePackageType="APPL",CFBundleShortVersionString="0.1.1",
-            CFBundleVersion="2",LSMinimumSystemVersion="14.0",NSHighResolutionCapable=True)))
+            CFBundleName="Paper Translate",CFBundlePackageType="APPL",CFBundleShortVersionString="0.1.2",
+            CFBundleVersion="3",LSMinimumSystemVersion="14.0",NSHighResolutionCapable=True)))
     subprocess.run([str(launcher),"--smoke-test"],check=True,timeout=35,
                    env=dict(os.environ,PAPER_TRANSLATE_HOME=str(Path(scratch)/"test-profile")))
     if WIN:

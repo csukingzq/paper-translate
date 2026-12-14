@@ -1,6 +1,6 @@
-"""Optional regression on three public papers. Set PAPER_TEST_PDF_DIR to the
+"""Optional offline regression on three public papers. Set PAPER_TEST_PDF_DIR to the
 directory containing the original full PDFs named attention.pdf, batch.pdf and
-residual.pdf. Each test uses one page and never calls a translation service.
+residual.pdf. The real-engine suite below requires separate opt-in.
 """
 import os
 import unittest
@@ -69,3 +69,55 @@ class PublicDisplayTests(unittest.TestCase):
                         self.assertTrue(out[0].search_for("Traduit."))
                         self.assertFalse(out[0].search_for(prose))
                         self.assertEqual([signature(out[0],r) for r in checked], prior)
+
+
+@unittest.skipUnless(os.getenv('PAPER_TEST_CONFIG') and os.getenv('PAPER_TEST_PDF_DIR'),
+                     'requires explicit real translation service opt-in')
+class RealEngineDisplayTests(unittest.TestCase):
+    """Optional paid tests. Set PAPER_TEST_CONFIG to the engine config.
+    Put the following original PDFs in PAPER_TEST_PDF_DIR:
+    perelman.pdf https://arxiv.org/pdf/math/0211159
+    ddpm.pdf https://arxiv.org/pdf/2006.11239
+    grpo.pdf https://arxiv.org/pdf/2402.03300
+    Only the selected public pages are sent for translation.
+    """
+    def test_ink_clearance(self):
+        self.check_outputs('perelman', [(21, (171, 163, 440, 191)), (26, (141, 375, 469, 480))])
+
+    def test_caption_only_fraction(self):
+        self.check_outputs('ddpm', [(13, (110, 553, 430, 582))])
+
+    def test_caption_only_multiline(self):
+        self.check_outputs('grpo', [(29, (119, 188, 476, 257))])
+
+    def check_outputs(self, name, cases):
+        import tempfile
+        import cli
+
+        source = Path(os.environ['PAPER_TEST_PDF_DIR']) / (name + '.pdf')
+        pages = ','.join(str(number) for number, _ in cases)
+        with tempfile.TemporaryDirectory() as scratch, pymupdf.open(source) as original:
+            result = cli.execute(dict(pdf=str(source), pages=pages, dataDir=scratch,
+                                      configPath=os.environ['PAPER_TEST_CONFIG'], outputFormat='both'))
+            for key in ('output', 'dual'):
+                with pymupdf.open(result[key]) as doc:
+                    self.assertEqual(len(doc), len(cases))
+                    for index, (number, bounds) in enumerate(cases):
+                        with self.subTest(mode=key, page=number):
+                            src = original[number-1]
+                            offset = src.rect.width if key == 'dual' else 0
+                            page = doc[index]
+                            self.assertAlmostEqual(page.rect.width, src.rect.width + offset, places=1)
+                            self.assertRegex(page.get_text(clip=(offset, 0, page.rect.width,
+                                                                page.rect.height)), r'[一-龥]')
+                            clip = pymupdf.Rect(bounds)
+                            def gray(p, box, dx=0):
+                                return p.get_pixmap(matrix=pymupdf.Matrix(3, 3).pretranslate(-dx, 0),
+                                                    clip=box,
+                                                    colorspace=pymupdf.csGRAY).samples
+                            a = gray(src, clip)
+                            b = gray(page, clip + (offset, 0, offset, 0), offset)
+                            self.assertEqual(len(a), len(b))
+                            # Allow antialiasing and normalized rule strokes.
+                            delta = sum(abs(x-y) for x,y in zip(a,b))
+                            self.assertLess(delta, .04 * sum(255-x for x in a))
