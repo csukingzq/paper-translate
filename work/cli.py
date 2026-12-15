@@ -183,7 +183,8 @@ def translate(request, data_dir, config_path, on_progress, *, cache_source=None,
     diagnostics['formulaProtected'] = bool(pattern or configured_pattern)
     diagnostics['formulaFontPattern'] = bool(configured_pattern)
     warnings = []
-    if diagnostics['mathFonts'] or diagnostics['suspiciousChars']:
+    objects = request.get('objectLayout') is True
+    if not objects and (diagnostics['mathFonts'] or diagnostics['suspiciousChars']):
         warnings.append(
             '检测到 MathType/数学字体：行内公式可能无法完整重排。'
             '可用 pages 参数排除相关页；输出只包含所选页面。')
@@ -198,18 +199,18 @@ def translate(request, data_dir, config_path, on_progress, *, cache_source=None,
     with contextlib.nullcontext() if locked else exclusive(data_dir):
         prepared = prepared_output or outputs.prepare(output_dir, source)
         try:
-            math_compatibility = bool(diagnostics['mathFonts'])
+            math_compatibility = not objects and bool(diagnostics['mathFonts'])
             diagnostics['protectedVariableRuns'] = (
                 mathrepair.protect_variables(prepared['input'], indices)
                 if math_compatibility else 0)
-            mt2 = mt2math.has_mt2(fonts)
+            mt2 = not objects and mt2math.has_mt2(fonts)
             diagnostics['protectedOperatorRuns'] = (
                 mt2math.protect_operators(prepared['input'], indices) if mt2 else 0)
             diagnostics['isolatedFontResources'] = (
                 mt2math.isolate_shared_fonts(prepared['input'], indices) if mt2 else 0)
             diagnostics['normalizedRuleLines'] = (
                 mathrules.normalize_rules(prepared['input'], indices, allow_color_rules=mt2)
-                if mathrules.has_tex_math(fonts) or mt2 else 0)
+                if not objects and (mathrules.has_tex_math(fonts) or mt2) else 0)
             result = engine.run({
                 'configPath': str(config_path),
                 'cache_dir': str(cache_ops.prepare_cache(data_dir, identity, cache_source)),
@@ -222,9 +223,20 @@ def translate(request, data_dir, config_path, on_progress, *, cache_source=None,
                 'math_compatibility': math_compatibility,
                 'outputFormat': mode,
                 'structured_layout': True,
+                'objectLayout': objects,
                 'preserve_formula_offsets': mt2,
             }, on_progress)
             diagnostics.update(result.get('diagnostics') or {})
+            if objects:
+                rows = diagnostics.pop('regions')
+                total = diagnostics['fallbackRegions']
+                if total:
+                    warnings.append(f'{total} 个区域已保留原文，详见排版检查.json。')
+                if diagnostics.get('partialRegions'):
+                    warnings.append(f"{diagnostics['partialRegions']} 个区域保留了部分原句，详见排版检查.json。")
+                report = Path(prepared['run_dir']) / '排版检查.json'
+                report.write_text(json.dumps({**diagnostics, 'regions':rows}, ensure_ascii=False, indent=2),
+                                  encoding='utf-8')
             collected = outputs.collect(prepared, result, {
                 'source': str(source),
                 'pages': selected,

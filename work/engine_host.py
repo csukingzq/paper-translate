@@ -106,6 +106,15 @@ async def translate(request):
     if request.get('cache_dir'):
         configure_cache(request['cache_dir'])
     settings, host = settings_from(request)
+    if request.get('objectLayout'):
+        from pdf2zh_next.high_level import create_babeldoc_config
+        import object_engine
+        config = create_babeldoc_config(settings, Path(host['input']))
+        result = object_engine.run(config, host, engine_config.output_format(request), emit)
+        result.update(type='result', version=version(), lang_in=host['lang_in'],
+                      lang_out=host['lang_out'], token_usage={'main': token_usage(config.translator)})
+        emit(result)
+        return result
     stream = (translate_math(settings, host, request.get('math_compatibility', False),
                              request.get('preserve_formula_offsets', False))
               if request.get('math_compatibility') or request.get('structured_layout')

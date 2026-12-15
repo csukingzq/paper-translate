@@ -10,7 +10,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, font, messagebox, ttk
 
-from runtime import APP, CONFIG, DATA, WINDOWS, model_config
+from runtime import APP, BETA, INITIAL_CONFIG, DATA, WINDOWS, model_config
 from cache_ops import cache_list, clear_cache
 from cli import exclusive
 from pages import parse
@@ -22,11 +22,12 @@ class Window:
         self.process = None
         self.events = queue.Queue()
         self.last_output = None
-        root.title("Paper Translate · PDF 翻译")
+        name = "Paper Translate 0.2.0 Beta 2" if BETA else "Paper Translate"
+        root.title(name + " · PDF 翻译")
         self.style(root)
         root.geometry("900x590")
         root.minsize(360, 320)
-        top = self.header(root, "Paper Translate")
+        top = self.header(root, name)
         cache = ttk.Button(top, text="文档缓存", width=0, command=self.caches)
         title = top.winfo_children()[0]
         title.pack_forget()
@@ -50,7 +51,7 @@ class Window:
         body.columnconfigure(0, weight=1)
         sections = ttk.Frame(body)
         sections.grid(sticky="ew")
-        config = json.loads(CONFIG.read_text("utf-8")) if CONFIG.exists() else {}
+        config = json.loads(INITIAL_CONFIG.read_text("utf-8")) if INITIAL_CONFIG.exists() else {}
         self.values = {}
 
         def section(title):
@@ -89,8 +90,9 @@ class Window:
         api = section("引擎与接口")
         ttk.Label(api, text="翻译引擎").grid(row=1, sticky="w", pady=(8, 3))
         self.engine = ttk.Combobox(api, state="readonly", width=1, font=self.normal,
-                                   values=["PDF2zh（推荐）", "MinerU Standard → PDF2zh（扫描件）"])
-        self.engine.current(int(bool(config.get("recognition"))))
+                                   values=["PDF2zh", "MinerU Standard → PDF2zh（扫描件）",
+                                           "公式保护（英译中 · Beta 2）"])
+        self.engine.current(2 if config.get("objectLayout", BETA) else int(bool(config.get("recognition"))))
         self.engine.grid(row=2, column=0, columnspan=2, sticky="ew")
         field(api, 3, "接口地址", "base_url", "https://api.deepseek.com/v1")
         field(api, 5, "模型名称", "model")
@@ -213,6 +215,7 @@ class Window:
         values={key:var.get().strip() for key,var in self.values.items()}
         values["outputFormat"] = self.format_modes[self.format_box.current()]
         values["recognition"]=self.engine.current()==1
+        values["objectLayout"]=self.engine.current()==2
         try:
             source=Path(values["pdf"])
             if source.suffix.lower()!=".pdf" or not source.is_file():
@@ -221,7 +224,7 @@ class Window:
             if not values["outputDir"]:
                 raise ValueError("请选择输出目录。")
             model_config(values)
-            request={key:values[key] for key in ("pdf","pages","outputDir","recognition","outputFormat")}
+            request={key:values[key] for key in ("pdf","pages","outputDir","recognition","objectLayout","outputFormat")}
             request["settings"]=values
             exe=Path(sys.executable).with_name("python.exe") if WINDOWS else Path(sys.executable)
             self.process=subprocess.Popen([str(exe),"-u",str(APP/"runtime.py")],stdin=subprocess.PIPE,
@@ -265,7 +268,19 @@ class Window:
                 self.last_output=event["value"]["output_dir"]
                 self.open.configure(state="normal")
                 self.progress["value"]=100
-                self.status.set("翻译完成 · "+self.last_output)
+                info=event["value"].get("diagnostics", {})
+                if "translatedRegions" in info:
+                    message = (f"已翻译 {info['translatedRegions']} 区，回退 {info['fallbackRegions']} 区"
+                               f" · 公式 {info['inlineObjects']} 组 · 引用 {info['referenceObjects']} 组")
+                    if info.get('partialRegions'):
+                        message += f" · 部分保留 {info['partialRegions']} 区"
+                    if info.get('bitmapCount'):
+                        message += f" · 公式图像 {info['bitmapCount']} 组"
+                    if info.get("unchangedPages"):
+                        message += f" · {len(info['unchangedPages'])} 页原样保留"
+                    self.status.set(message + " · 详见排版检查.json")
+                else:
+                    self.status.set("翻译完成 · "+self.last_output)
             elif kind=="error":
                 self.status.set("翻译失败")
                 messagebox.showerror("翻译失败",event["error"])

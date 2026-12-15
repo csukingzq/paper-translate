@@ -3,8 +3,14 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows.Forms;
 
+#if BETA2
+[assembly: System.Reflection.AssemblyVersion("0.2.0.6")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.0.6")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.2.0-beta.2")]
+#else
 [assembly: System.Reflection.AssemblyVersion("0.1.1.0")]
 [assembly: System.Reflection.AssemblyFileVersion("0.1.1.0")]
+#endif
 
 class Launcher {
     [STAThread]
