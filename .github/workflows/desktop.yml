@@ -40,29 +40,9 @@ jobs:
         run: |
           PY="$(uv python find --managed-python 3.12.13)"
           "$PY" tools/verify_engines.py
-  # The previous workflow had no concurrency group. Do not let a delayed
-  # build publish an older download as latest after this release.
-  superseded:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - name: Stop any unfinished Desktop release for the previous commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          prior=$(gh run list --workflow desktop.yml --branch main --event push --commit "$BEFORE" --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId')
-          for run in $prior; do
-            gh run cancel "$run" || test "$(gh run view "$run" --json status --jq .status)" = completed
-          done
   release:
-    if: always() && needs.build.result == 'success' && (startsWith(github.ref, 'refs/tags/v') || needs.superseded.result == 'success')
-    needs: [build, superseded]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
