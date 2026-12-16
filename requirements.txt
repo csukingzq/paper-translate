@@ -1,4 +1,4 @@
-PyMuPDF>=1.24,<2
+PyMuPDF==1.28.2
 pypdf>=5
 tqdm>=4.67,<5
 beautifulsoup4>=4.14,<5

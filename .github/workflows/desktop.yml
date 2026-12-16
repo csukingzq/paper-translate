@@ -1,14 +1,12 @@
 name: Desktop
 on:
   push:
-    tags: ['v*']
+    tags: ['v0.2.0']
     branches: [main]
-    paths: ['release-notes/v0.2.0-beta.6.md']
+    paths: ['release-notes/v0.2.0.md']
   workflow_dispatch:
 permissions:
   contents: read
-env:
-  BETA_BUILD: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v0.2.0-beta.6' }}
 jobs:
   build:
     strategy:
@@ -25,9 +23,7 @@ jobs:
         shell: bash
         run: |
           PY="$(uv python find --managed-python 3.12.13)"
-          args=()
-          if [[ "$BETA_BUILD" == true ]]; then args+=(--beta6); fi
-          "$PY" -I tools/build.py "${args[@]}"
+          "$PY" -I tools/build.py
       - uses: actions/upload-artifact@v4
         with:
           name: package-${{ matrix.os }}
@@ -40,9 +36,7 @@ jobs:
           PAPER_TRANSLATE_CI: "1"
         run: |
           PY="$(uv python find --managed-python 3.12.13)"
-          args=()
-          if [[ "$BETA_BUILD" == true ]]; then args+=(--beta); fi
-          "$PY" tools/verify_engines.py "${args[@]}"
+          "$PY" tools/verify_engines.py
   release:
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     needs: build
@@ -64,24 +58,19 @@ jobs:
           tag="$GITHUB_REF_NAME"
           target=(--verify-tag)
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            tag=v0.2.0-beta.6
+            tag=v0.2.0
             target=(--target "$GITHUB_SHA")
             if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
               echo "Tag $tag already exists; refusing to publish over it."
               exit 1
             fi
           fi
-          suffix=""
-          if [[ "$BETA_BUILD" == true ]]; then
-            suffix=-beta.6
-            target+=(--prerelease --latest=false)
-          fi
-          win=packages/Paper-Translate-Windows-x64${suffix}.zip
-          mac=packages/Paper-Translate-macOS-arm64${suffix}.tar.gz
+          win=packages/Paper-Translate-Windows-x64.zip
+          mac=packages/Paper-Translate-macOS-arm64.tar.gz
           test -s "$win" && test -s "$mac"
           notes=(--generate-notes)
           if [[ -f "release-notes/$tag.md" ]]; then
             notes=(--notes-file "release-notes/$tag.md")
           fi
-          gh release create "$tag" "$win" "$mac" --repo "$GITHUB_REPOSITORY" "${target[@]}" --title "Paper Translate $tag" "${notes[@]}"
+          gh release create "$tag" "$win" "$mac" --repo "$GITHUB_REPOSITORY" "${target[@]}" --latest --title "Paper Translate $tag" "${notes[@]}"
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,assets --jq '{url,isDraft,isPrerelease,assets:[.assets[]|{name,size,state}]}'

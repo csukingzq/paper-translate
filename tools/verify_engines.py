@@ -9,8 +9,6 @@ sys.path.insert(0, str(root))
 with tempfile.TemporaryDirectory() as profile:
     os.environ["PAPER_TRANSLATE_HOME"] = profile
     import runtime
-    if "--beta" in sys.argv:
-        runtime.BETA = True
     runtime.prepare(False)
     subprocess.run([str(runtime.engine_python(False)), "-m", "unittest", "discover",
                     "-s", str(root/"work")], check=True)

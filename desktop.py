@@ -10,155 +10,13 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, font, messagebox, ttk
 
-from runtime import APP, BETA, BETA3, BETA4, BETA5, BETA6, INITIAL_CONFIG, DATA, WINDOWS, model_config
+from runtime import APP, CONFIG, DATA, WINDOWS, model_config, save_config
 from cache_ops import cache_list, clear_cache
 from cli import exclusive
 from pages import parse
 
 
 class Window:
-    def __init__(self, root):
-        self.root = root
-        self.process = None
-        self.events = queue.Queue()
-        self.last_output = None
-        name = "Paper Translate Beta 6" if BETA6 else "Paper Translate Beta 5" if BETA5 else "Paper Translate Beta 4" if BETA4 else "Paper Translate Beta 3" if BETA3 else "Paper Translate 0.2.0 Beta 2" if BETA else "Paper Translate"
-        root.title(name + " · PDF 翻译")
-        self.style(root)
-        root.geometry("900x590")
-        root.minsize(360, 320)
-        top = self.header(root, name)
-        cache = ttk.Button(top, text="文档缓存", width=0, command=self.caches)
-        title = top.winfo_children()[0]
-        title.pack_forget()
-        top.columnconfigure(0, weight=1)
-        title.grid(row=0, column=0, sticky="w")
-
-        def position_cache(event):
-            compact = event.width < title.winfo_reqwidth() + cache.winfo_reqwidth() + 52
-            cache.grid(row=int(compact), column=int(not compact), sticky="w" if compact else "e")
-
-        top.bind("<Configure>", position_cache)
-        # The whole workspace can scroll on small displays and at large text sizes.
-        scroll = ttk.Scrollbar(root, orient="vertical")
-        scroll.pack(side="right", fill="y")
-        canvas = tk.Canvas(root, bg=self.paper, highlightthickness=0, takefocus=0,
-                           yscrollcommand=scroll.set)
-        canvas.pack(fill="both", expand=True)
-        scroll.configure(command=canvas.yview)
-        body = ttk.Frame(canvas, padding=(20, 18))
-        page = canvas.create_window(0, 0, window=body, anchor="nw")
-        body.columnconfigure(0, weight=1)
-        sections = ttk.Frame(body)
-        sections.grid(sticky="ew")
-        config = json.loads(INITIAL_CONFIG.read_text("utf-8")) if INITIAL_CONFIG.exists() else {}
-        self.values = {}
-
-        def section(title):
-            panel = ttk.Frame(sections, style="Panel.TFrame", padding=16)
-            panel.columnconfigure(0, weight=1)
-            ttk.Label(panel, text=title, style="Heading.TLabel").grid(
-                row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
-            return panel
-
-        def field(panel, row, label, key, default="", action=None, secret=False):
-            ttk.Label(panel, text=label).grid(row=row, column=0, columnspan=2,
-                                              sticky="w", pady=(8, 3))
-            var = self.values[key] = tk.StringVar(value=config.get(key, default))
-            widget = ttk.Entry(panel, width=1, font=self.normal, textvariable=var, show="•" if secret else "")
-            widget.grid(row=row+1, column=0, columnspan=1 if action else 2, sticky="ew")
-            if action:
-                caption, command = action
-                ttk.Button(panel, text=caption, width=0, command=command).grid(
-                    row=row+1, column=1, padx=(6, 0))
-
-        source = section("源文件与输出")
-        field(source, 1, "PDF 文件", "pdf", action=("选择文件…", self.pick))
-        field(source, 3, "页码", "pages", "all")
-        ttk.Label(source, text="全部填 all，或输入 2-4、1,3,5", style="Hint.TLabel").grid(
-            row=5, column=0, columnspan=2, sticky="w", pady=(3, 0))
-        field(source, 6, "输出目录", "outputDir", str(Path.home() / "Documents/Paper Translate"),
-              action=("浏览…", self.folder))
-        self.format_modes = ("both", "mono", "dual")
-        ttk.Label(source, text="输出格式").grid(row=8, column=0, columnspan=2,
-                                               sticky="w", pady=(8, 3))
-        self.format_box = ttk.Combobox(source, state="readonly", width=1, font=self.normal,
-                                       values=("两种都生成", "单语译文（mono）", "双语对照（dual）"))
-        saved = config.get("outputFormat", "both")
-        self.format_box.current(self.format_modes.index(saved) if saved in self.format_modes else 0)
-        self.format_box.grid(row=9, column=0, columnspan=2, sticky="ew")
-        api = section("引擎与接口")
-        ttk.Label(api, text="翻译引擎").grid(row=1, sticky="w", pady=(8, 3))
-        self.engine = ttk.Combobox(api, state="readonly", width=1, font=self.normal,
-                                   values=["PDF2zh", "MinerU Standard → PDF2zh（扫描件）",
-                                           "中文精读 · 公式保护与页底补译（Beta 6）" if BETA6 else "全文结构 + MinerU 公式保护（Beta 5）" if BETA5 else "公式保护 + MinerU 局部核验（Beta 4）" if BETA4 else "公式保护 + MinerU 视觉纠错（Beta 3）" if BETA3 else "公式保护（英译中 · Beta 2）"])
-        self.engine.current(2 if ((BETA3 or BETA4 or BETA5 or BETA6) and not DATA.joinpath("config.json").exists()) or config.get("objectLayout", BETA) else int(bool(config.get("recognition"))))
-        self.engine.grid(row=2, column=0, columnspan=2, sticky="ew")
-        field(api, 3, "接口地址", "base_url", "https://api.deepseek.com/v1")
-        field(api, 5, "模型名称", "model")
-        field(api, 7, "API 密钥", "api_key", secret=True)
-
-        task = ttk.Frame(body, padding=16, style="Panel.TFrame")
-        task.grid(row=1, sticky="ew", pady=(14, 0))
-        task.columnconfigure(0, weight=1)
-        self.status = tk.StringVar(value="请选择 PDF")
-        status = ttk.Label(task, textvariable=self.status, anchor="w", justify="left")
-        status.grid(sticky="ew")
-        status.bind("<Configure>", lambda e: status.configure(wraplength=max(1, e.width)))
-        self.progress = ttk.Progressbar(task, maximum=100)
-        self.progress.grid(row=1, sticky="ew", pady=(8, 12))
-        bar = ttk.Frame(task, style="Panel.TFrame")
-        bar.grid(row=2, sticky="ew")
-        self.start = ttk.Button(bar, text="开始翻译", style="Primary.TButton", command=self.translate)
-        self.stop = ttk.Button(bar, text="取消", command=self.cancel, state="disabled")
-        self.open = ttk.Button(bar, text="打开成果", command=self.open_output, state="disabled")
-        buttons = (self.start, self.stop, self.open)
-        for button in buttons:
-            button.configure(width=0)
-
-        def position_buttons(event):
-            row = column = occupied = 0
-            for button in buttons:
-                width = button.winfo_reqwidth() + 6
-                if occupied and occupied + width > event.width:
-                    row += 1
-                    column = occupied = 0
-                button.grid(row=row, column=column, sticky="w", padx=(0, 6), pady=(2, 0))
-                occupied += width
-                column += 1
-
-        bar.bind("<Configure>", position_buttons)
-
-        def layout(event):
-            canvas.itemconfigure(page, width=event.width)
-            wide = event.width >= 2 * max(source.winfo_reqwidth(), api.winfo_reqwidth(),
-                                          self.normal.measure("0") * 38) + 56
-            sections.columnconfigure(0, weight=1, uniform="form")
-            sections.columnconfigure(1, weight=int(wide), uniform="form" if wide else "")
-            source.grid(row=0, column=0, sticky="nsew", padx=(0, 7 if wide else 0))
-            api.grid(row=int(not wide), column=int(wide), sticky="nsew",
-                     padx=(7 if wide else 0, 0), pady=(0 if wide else 12, 0))
-
-        def reveal(event):
-            widget = event.widget
-            if not str(widget).startswith(str(body) + "."):
-                return
-            y = widget.winfo_rooty() - body.winfo_rooty()
-            top_edge = canvas.canvasy(0)
-            bottom = y + widget.winfo_height()
-            if y < top_edge or bottom > top_edge + canvas.winfo_height():
-                target = y if y < top_edge else bottom - canvas.winfo_height()
-                canvas.yview_moveto(target / max(1, body.winfo_height()))
-
-        canvas.bind("<Configure>", layout)
-        body.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox(page)))
-        root.bind("<FocusIn>", reveal, add="+")
-        root.bind("<MouseWheel>", lambda e: canvas.yview_scroll(-1 if e.delta > 0 else 1, "units"))
-        root.bind("<Button-4>", lambda e: canvas.yview_scroll(-1, "units"))
-        root.bind("<Button-5>", lambda e: canvas.yview_scroll(1, "units"))
-        root.protocol("WM_DELETE_WINDOW",self.close)
-        root.after(150,self.poll)
-
     def style(self, root):
         self.paper = "#f3f1eb"
         self.ink = "#203b47"
@@ -198,11 +56,6 @@ class Window:
         if file:
             self.values["pdf"].set(file)
 
-    def folder(self):
-        folder=filedialog.askdirectory()
-        if folder:
-            self.values["outputDir"].set(folder)
-
     def open_output(self):
         if WINDOWS:
             os.startfile(self.last_output)
@@ -214,8 +67,18 @@ class Window:
             return
         values={key:var.get().strip() for key,var in self.values.items()}
         values["outputFormat"] = self.format_modes[self.format_box.current()]
-        values["recognition"]=self.engine.current()==1
-        values["objectLayout"]=self.engine.current()==2
+        engine=self.mode.get()
+        values["recognition"]=engine==1
+        values["objectLayout"]=engine==2
+        if not values["pdf"]:
+            self.pick()
+            if not self.values["pdf"].get():
+                return
+            values["pdf"]=self.values["pdf"].get()
+        values["outputDir"]=str(Path(values["pdf"]).parent)
+        if not all(values[key] for key in ("base_url","model","api_key")):
+            self.settings()
+            return
         try:
             source=Path(values["pdf"])
             if source.suffix.lower()!=".pdf" or not source.is_file():
@@ -225,7 +88,9 @@ class Window:
                 raise ValueError("请选择输出目录。")
             model_config(values)
             request={key:values[key] for key in ("pdf","pages","outputDir","recognition","objectLayout","outputFormat")}
-            request["settings"]=values
+            request["settings"]={key:values[key] for key in
+                                 ("base_url","model","api_key","recognition","objectLayout","outputFormat")}
+            request["settings"]["settingsVersion"]=2
             exe=Path(sys.executable).with_name("python.exe") if WINDOWS else Path(sys.executable)
             self.process=subprocess.Popen([str(exe),"-u",str(APP/"runtime.py")],stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,stderr=subprocess.PIPE,encoding="utf-8",errors="replace",
@@ -236,6 +101,8 @@ class Window:
         except Exception as error:
             messagebox.showerror("无法开始",str(error))
             return
+        self.options.configure(state="disabled")
+        self.open.configure(state="disabled")
         self.start.configure(state="disabled")
         self.stop.configure(state="normal")
         self.progress["value"]=0
@@ -265,7 +132,8 @@ class Window:
                 if "percent" in value:
                     self.progress["value"]=value["percent"]
             elif kind=="result":
-                self.last_output=event["value"]["output_dir"]
+                value=event["value"]
+                self.last_output=(value.get("output") or value.get("dual"))
                 self.open.configure(state="normal")
                 self.progress["value"]=100
                 info=event["value"].get("diagnostics", {})
@@ -281,7 +149,7 @@ class Window:
                         message += ' · MinerU 暂不可用'
                     if info.get('unchangedPages'):
                         message += f" · {len(info['unchangedPages'])} 页原样保留"
-                    self.status.set(message + " · 详见排版检查.json")
+                    self.status.set(message)
                 else:
                     self.status.set("翻译完成 · "+self.last_output)
             elif kind=="error":
@@ -289,6 +157,7 @@ class Window:
                 messagebox.showerror("翻译失败",event["error"])
             elif kind=="exit":
                 self.process=None
+                self.options.configure(state="normal")
                 self.start.configure(state="normal")
                 self.stop.configure(state="disabled")
                 if event["code"] and self.status.get()!="翻译失败":
@@ -352,9 +221,146 @@ class Window:
             state="normal" if listing.curselection() else "disabled"))
 
 
+
+def explorer_menu(enable=None):
+    """Manage just this application's per-user PDF verb."""
+    import winreg
+    key = r"Software\Classes\SystemFileAssociations\.pdf\shell\PaperTranslate"
+    command = f'"{APP / "Paper Translate.exe"}" --translate "%1"'
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,key+r"\command") as sub:
+            current = winreg.QueryValueEx(sub,"")[0] == command
+    except FileNotFoundError:
+        current = False
+    if enable is True:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER,key) as sub:
+            winreg.SetValueEx(sub,"",0,winreg.REG_SZ,"翻译 PDF")
+            winreg.SetValueEx(sub,"MultiSelectModel",0,winreg.REG_SZ,"Single")
+            with winreg.CreateKey(sub,"command") as action:
+                winreg.SetValueEx(action,"",0,winreg.REG_SZ,command)
+    elif enable is False and current:
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER,key+r"\command")
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER,key)
+    return current
+
+
+class CompactWindow(Window):
+    """Keep provider details and cache management out of the translation flow."""
+    def __init__(self,root):
+        self.root=root
+        self.process=None
+        self.events=queue.Queue()
+        self.last_output=None
+        self.style(root)
+        style=ttk.Style(root)
+        style.configure(".",background="white",foreground="#202a2b")
+        style.configure("TLabel",background="white")
+        style.configure("TButton",background="#f1f5f4",borderwidth=0,padding=(14,8))
+        style.configure("Primary.TButton",background="#0b8175",foreground="white")
+        style.configure("File.TLabel",background="#f5f8f7",foreground="#087568",font=self.heading_font)
+        style.configure("Horizontal.TProgressbar",thickness=4,background="#0b8175",troughcolor="#eef1f1")
+        root.title("Paper Translate")
+        root.configure(bg="white")
+        main=ttk.Frame(root,padding=24)
+        main.pack(fill="both",expand=True)
+        main.columnconfigure(0,weight=1)
+        cfg=json.loads(CONFIG.read_text("utf-8")) if CONFIG.exists() else {}
+        file=os.environ.pop("PAPER_TRANSLATE_FILE","")
+        self.values={k:tk.StringVar(value=cfg.get(k,"")) for k in ("base_url","api_key","model")}
+        if not self.values["base_url"].get():
+            self.values["base_url"].set("https://api.deepseek.com/v1")
+        self.values.update(pdf=tk.StringVar(value=file),pages=tk.StringVar(value="全部"))
+        self.mode=tk.IntVar(value=(2 if cfg.get("settingsVersion")!=2 or cfg.get("objectLayout")
+                                   else int(bool(cfg.get("recognition")))))
+        self.format_modes=("mono","dual","both")
+        self.name=tk.StringVar(value="选择 PDF 文件")
+        picker=ttk.Label(main,style="File.TLabel",anchor="center",textvariable=self.name,
+                         padding=(14,45),width=42,cursor="hand2")
+        picker.grid(sticky="ew",pady=(0,14))
+        picker.bind("<Button-1>",lambda e: self.pick() if not self.process else None)
+        picker.bind("<Return>",lambda e:self.pick() if not self.process else None)
+        picker.configure(takefocus=True)
+        def changed(*_):
+            path=self.values["pdf"].get()
+            name=Path(path).name
+            self.name.set((name if len(name)<38 else name[:19]+"…"+name[-16:]) or "选择 PDF 文件")
+            self.last_output=None
+            self.open.configure(state="disabled")
+            self.progress["value"]=0
+            self.status.set("保存到原文件所在位置")
+        row=ttk.Frame(main)
+        row.grid(sticky="ew")
+        ttk.Label(row,text="页码").pack(side="left")
+        ttk.Entry(row,width=11,textvariable=self.values["pages"]).pack(side="left",padx=(8,24))
+        self.format_box=ttk.Combobox(row,state="readonly",width=12,values=("中文译文","双语对照","两种"))
+        saved=cfg.get("outputFormat") if cfg.get("settingsVersion")==2 else "mono"
+        self.format_box.current(self.format_modes.index(saved) if saved in self.format_modes else 0)
+        self.format_box.pack(side="right")
+        ttk.Label(row,text="输出").pack(side="right",padx=8)
+        self.progress=ttk.Progressbar(main,maximum=100)
+        self.progress.grid(sticky="ew",pady=(20,10))
+        self.status=tk.StringVar()
+        ttk.Label(main,textvariable=self.status,style="Hint.TLabel",wraplength=418).grid(sticky="ew")
+        bar=ttk.Frame(main)
+        bar.grid(sticky="ew",pady=(16,0))
+        self.start=ttk.Button(bar,text="开始翻译",command=self.translate,style="Primary.TButton")
+        self.start.pack(side="right")
+        self.stop=ttk.Button(bar,text="停止",width=0,command=self.cancel,state="disabled")
+        self.stop.pack(side="right",padx=10)
+        self.open=ttk.Button(bar,text="打开译文",width=0,command=self.open_output,state="disabled")
+        self.options=ttk.Button(bar,text="设置",width=0,command=self.settings)
+        self.options.pack(side="left",padx=(0,8))
+        self.open.pack(side="left")
+        self.values["pdf"].trace_add("write",changed)
+        changed()
+        root.protocol("WM_DELETE_WINDOW",self.close)
+        root.after(150,self.poll)
+        if file and "--smoke-test" not in sys.argv:
+            root.after(200,self.translate)
+
+    def settings(self):
+        win=tk.Toplevel(self.root)
+        win.title("设置")
+        win.transient(self.root)
+        win.grab_set()
+        panel=ttk.Frame(win,padding=20)
+        panel.pack(expand=True,fill="both")
+        engine=ttk.Combobox(panel,state="readonly",values=("PDF2zh","扫描件 · MinerU","公式保护与页底补译"),width=34)
+        engine.current(self.mode.get())
+        ttk.Label(panel,text="翻译引擎").grid(row=0,column=0,padx=8,sticky="w")
+        engine.grid(row=0,column=1,pady=8,sticky="ew")
+        entries={}
+        for i,(key,title) in enumerate([("base_url","接口地址"),("model","模型名称"),("api_key","API 密钥")],1):
+            ttk.Label(panel,text=title).grid(row=i,column=0,padx=8,sticky="w")
+            entries[key]=tk.StringVar(value=self.values[key].get())
+            ttk.Entry(panel,textvariable=entries[key],show="•" if key=="api_key" else "").grid(row=i,column=1,pady=8,sticky="ew")
+        menu=tk.BooleanVar(value=explorer_menu() if WINDOWS else False)
+        if WINDOWS:
+            ttk.Checkbutton(panel,text="在 PDF 右键菜单中显示「翻译 PDF」",variable=menu).grid(row=4,columnspan=2,pady=10)
+        def save():
+            prefs={k:v.get().strip() for k,v in entries.items()}
+            prefs.update(settingsVersion=2,recognition=engine.current()==1,objectLayout=engine.current()==2,
+                         outputFormat=self.format_modes[self.format_box.current()])
+            try:
+                model_config(prefs)
+                with exclusive(DATA/"jobs"):
+                    save_config(prefs)
+                if WINDOWS:
+                    explorer_menu(menu.get())
+            except Exception as exc:
+                messagebox.showerror("无法保存",str(exc),parent=win)
+                return
+            for k in entries:
+                self.values[k].set(prefs[k])
+            self.mode.set(engine.current())
+            win.destroy()
+        ttk.Button(panel,text="文档缓存",width=0,command=lambda:(win.destroy(),self.caches())).grid(row=5,column=0,pady=8)
+        ttk.Button(panel,text="保存",style="Primary.TButton",command=save).grid(row=5,column=1,sticky="e")
+
+
 if __name__=="__main__":
     root=tk.Tk()
-    Window(root)
+    window=CompactWindow(root)
     if "--smoke-test" in sys.argv:
         root.after(250,root.destroy)
     root.mainloop()

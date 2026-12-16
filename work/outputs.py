@@ -106,3 +106,55 @@ def _cleanup(prepared):
             input_copy.unlink()
         except OSError:
             pass
+
+
+def beside_source(request, translate, progress):
+    """Run either engine privately. Only publish selected, completed PDFs."""
+    import tempfile
+    source = Path(request['pdf']).expanduser().absolute()
+    if source.suffix.lower() != '.pdf' or not source.is_file():
+        raise ValueError('请选择有效的 PDF 文件。')
+    try:
+        _writable(source.parent)
+    except OSError as exc:
+        raise ValueError('无法写入原文件所在位置，请检查文件夹权限。') from exc
+    with tempfile.TemporaryDirectory(prefix='paper-translate-') as scratch:
+        job = dict(request, outputDir=scratch, outputFormat=request.get('outputFormat', 'mono'))
+        result = translate(job, progress)
+        formats = {'mono': ['output'], 'dual': ['dual'], 'both': ['output', 'dual']}
+        saved = {}
+        try:
+            for key in formats[job['outputFormat']]:
+                path = Path(result[key]).resolve()
+                if not path.is_relative_to(Path(scratch).resolve()) or not path.is_file():
+                    raise ValueError('未找到译文 PDF。')
+                label = '译文' if key == 'output' else '双语'
+                with path.open('rb') as src:
+                    if b'%PDF-' not in src.read(1024):
+                        raise ValueError('译文 PDF 无效。')
+                    src.seek(0)
+                    # Never replace a user's file, even when two exports race.
+                    for number in range(1,10001):
+                        suffix = f'-{label}' + (f' ({number})' if number > 1 else '') + '.pdf'
+                        stem = source.stem
+                        while len((stem+suffix).encode('utf-8')) > 255:
+                            stem = stem[:-1]
+                        target = source.with_name(stem+suffix)
+                        try:
+                            handle = target.open('xb')
+                        except FileExistsError:
+                            continue
+                        saved[key] = target
+                        with handle:
+                            shutil.copyfileobj(src,handle)
+                        break
+                    else:
+                        raise FileExistsError('同名译文过多。')
+        except BaseException:
+            for path in saved.values():
+                path.unlink(missing_ok=True)
+            raise
+        result.pop('mineru',None)
+        result.update(output_dir=str(source.parent), output=str(saved.get('output','')),
+                      dual=str(saved.get('dual','')))
+        return result

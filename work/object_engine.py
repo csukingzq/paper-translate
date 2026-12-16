@@ -327,7 +327,7 @@ def run(config, host, mode, emit):
                   percent=round(start+span*i/total, 1)))
 
     if not host['lang_out'].lower().startswith('zh'):
-        raise ValueError('公式保护测试版目前支持英文译简体中文，请切换到 PDF2zh。')
+        raise ValueError('公式保护模式目前支持英文译简体中文，请切换到 PDF2zh。')
     folder = Path(host['engine_dir'])
     result = {'mono':None,'dual':None}
     with pdf.open(host['input']) as source, pdf.open() as atlas:

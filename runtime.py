@@ -16,16 +16,7 @@ WINDOWS = os.name == "nt"
 DATA = Path(os.environ.get("PAPER_TRANSLATE_HOME") or (
     Path(os.environ["LOCALAPPDATA"]) / "Paper Translate" if WINDOWS else
     Path.home() / "Library/Application Support/Paper Translate"))
-BETA = (APP / "beta").is_file()
-BETA6 = (APP / "beta6").is_file()
-BETA5 = (APP / "beta5").is_file()
-BETA4 = (APP / "beta4").is_file()
-BETA3 = (APP / "beta3").is_file()
-STABLE = DATA
-if BETA and not os.environ.get("PAPER_TRANSLATE_HOME"):
-    DATA = STABLE.with_name("Paper Translate Beta 6" if BETA6 else "Paper Translate Beta 5" if BETA5 else "Paper Translate Beta 4" if BETA4 else "Paper Translate Beta 3" if BETA3 else "Paper Translate Beta 2")
 CONFIG = DATA / "config.json"
-INITIAL_CONFIG = CONFIG if CONFIG.exists() else STABLE / 'config.json'
 MIRRORS = ("https://pypi.tuna.tsinghua.edu.cn/simple", "https://pypi.org/simple")
 
 
@@ -50,32 +41,12 @@ def fingerprint(base, files):
                           b"".join((APP / f).read_bytes() for f in files)).hexdigest()
 
 
-def compatible_filter(python):
-    probe = ("import pymupdf as pdf; "
-             "assert hasattr(pdf, '_make_PdfFilterOptions'); "
-             "assert hasattr(pdf.mupdf.PdfSanitizeFilterOptions2, 'use_virtual_culler')")
-    return subprocess.run([str(python), '-B', '-c', probe], stdout=sys.stderr,
-                          stderr=subprocess.DEVNULL).returncode == 0
-
-
 def prepare(recognition):
     files = ["requirements-mineru.txt", "requirements-mineru-render.txt"] if recognition else [
         "requirements.txt", "requirements-engine.txt"]
     marker = engine_python(recognition).parent.parent / "paper-runtime"
     # A moved application can invalidate a virtual environment's base interpreter.
-    # The macOS beta may run the installed engine without modifying it.
-    # A stale / incompatible installation always gets a separate beta venv.
-    if not recognition and not WINDOWS and DATA != STABLE:
-        base = Path('/Applications/Paper Translate.app/Contents/Resources/python')
-        stable = STABLE / '.venv'
-        binary = stable / 'bin/python'
-        stamp = stable / 'paper-runtime'
-        if (binary.is_file() and binary.resolve().is_relative_to(base) and stamp.is_file()
-                and stamp.read_text() == fingerprint(base, files) and compatible_filter(binary)):
-            return binary
     expected = fingerprint(sys.base_prefix, files)
-    if BETA and not recognition:
-        expected += '-native2'
     python = engine_python(recognition)
     if python.exists() and marker.exists() and marker.read_text() == expected:
         return python
@@ -86,8 +57,6 @@ def prepare(recognition):
             "--no-input", "--timeout", "25", "--retries", "1"]
     for filename in (files[:1] if recognition else files):
         args += ["-r", str(APP / filename)]
-    if BETA and not recognition:
-        args.append('PyMuPDF==1.28.2')
     for mirror in MIRRORS:
         if subprocess.run([*args, "-i", mirror], stdout=sys.stderr).returncode == 0:
             break
@@ -102,6 +71,18 @@ def prepare(recognition):
 
 def run():
     request = json.load(sys.stdin)
+    operation = request.get("operation", "translate")
+    if operation in ("cacheList","cacheClear"):
+        import cli
+        print(json.dumps(cli.execute(dict(request,dataDir=str(DATA)))))
+        return 0
+    if operation=="save":
+        model_config(request["settings"])
+        with exclusive(DATA / "jobs"):
+            save_config(request["settings"])
+        return 0
+    request.update(besideSource=True)
+    request.setdefault("outputFormat","mono")
     recognition = request.pop("recognition")
     preferences = request.pop("settings")
     model_config(preferences)
@@ -117,7 +98,7 @@ def run():
         python = prepare(False)
         if recognition:
             prepare(True)
-        if (BETA3 or BETA4 or BETA5 or BETA6) and request.get("objectLayout"):
+        if request.get("objectLayout"):
             request["visualRepair"] = True
             try:
                 prepare(True)
@@ -133,6 +114,8 @@ def run():
 
 if __name__ == "__main__":
     try:
+        if not WINDOWS and os.getpgrp()!=os.getpid():
+            os.setpgid(0,0)
         sys.exit(run())
     except Exception as error:
         print(json.dumps({"type":"error","error":str(error)}), flush=True)

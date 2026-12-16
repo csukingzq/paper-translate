@@ -3,30 +3,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows.Forms;
 
-#if BETA6
-[assembly: System.Reflection.AssemblyVersion("0.2.0.10")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.0.10")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.2.0-beta.6")]
-#elif BETA5
-[assembly: System.Reflection.AssemblyVersion("0.2.0.9")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.0.9")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.2.0-beta.5")]
-#elif BETA4
-[assembly: System.Reflection.AssemblyVersion("0.2.0.8")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.0.8")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.2.0-beta.4")]
-#elif BETA3
-[assembly: System.Reflection.AssemblyVersion("0.2.0.7")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.0.7")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.2.0-beta.3")]
-#elif BETA2
-[assembly: System.Reflection.AssemblyVersion("0.2.0.6")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.0.6")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.2.0-beta.2")]
-#else
-[assembly: System.Reflection.AssemblyVersion("0.1.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.1.1.0")]
-#endif
+[assembly: System.Reflection.AssemblyVersion("0.2.0.12")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.0.12")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.2.0")]
 
 class Launcher {
     [STAThread]
@@ -40,6 +19,11 @@ class Launcher {
             info.UseShellExecute = false;
             info.EnvironmentVariables.Remove("PYTHONHOME");
             info.EnvironmentVariables.Remove("PYTHONPATH");
+            info.EnvironmentVariables.Remove("PAPER_TRANSLATE_FILE");
+            if (!smoke && args.Length == 2 && args[0] == "--translate" &&
+                    String.Equals(Path.GetExtension(args[1]), ".pdf", StringComparison.OrdinalIgnoreCase)) {
+                info.EnvironmentVariables["PAPER_TRANSLATE_FILE"] = Path.GetFullPath(args[1]);
+            }
             using (var app = Process.Start(info)) {
                 app.WaitForExit();
                 return app.ExitCode;

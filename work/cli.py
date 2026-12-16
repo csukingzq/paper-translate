@@ -239,10 +239,11 @@ def translate(request, data_dir, config_path, on_progress, *, cache_source=None,
                 if diagnostics.get('readingPassages'):
                     warnings.append(f"{diagnostics['readingPassages']} 段中文附在对应页下方，保留原排版。")
                 if diagnostics.get('readingFailures') or diagnostics.get('uncoveredRegions') or diagnostics.get('uncoveredLines'):
-                    warnings.append('部分内容未能补译，详见排版检查.json。')
+                    warnings.append('部分内容未能补译。' if request.get('besideSource') else '部分内容未能补译，详见排版检查.json。')
                 rows = diagnostics.pop('regions')
-                report = Path(prepared['run_dir']) / '排版检查.json'
-                report.write_text(json.dumps({**diagnostics, 'regions':rows}, ensure_ascii=False, indent=2),
+                if not request.get('besideSource'):
+                    report = Path(prepared['run_dir']) / '排版检查.json'
+                    report.write_text(json.dumps({**diagnostics, 'regions':rows}, ensure_ascii=False, indent=2),
                                   encoding='utf-8')
                 diagnostics.pop('pageAudit', None)
             collected = outputs.collect(prepared, result, {
@@ -309,7 +310,12 @@ def main():
     streaming = request.get('events') is True
     try:
         with contextlib.redirect_stdout(sys.stderr):
-            result = execute(request, (lambda value: event({'type': 'progress', 'value': value})) if streaming else None)
+            progress = (lambda value: event({'type': 'progress', 'value': value})) if streaming else None
+            if request.get('besideSource') and request.get('operation','translate')=='translate':
+                import outputs
+                result = outputs.beside_source(request,execute,progress)
+            else:
+                result = execute(request,progress)
         event({'type': 'result', 'value': result} if streaming else result)
     except Exception as exc:
         message = str(exc)

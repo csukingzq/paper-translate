@@ -81,6 +81,13 @@ def missing(page, audit):
                 label = '扫描文字'
         elif role in ('unassigned','fragment','rotated') and readable(text):
             label = '正文补译'
+        elif (role=='abandon' and text.endswith(':') and readable(text)
+              and any(r['role']=='isolate_formula' and
+                      0 <= r['area'][1]-box.y1 <= 2*box.height and
+                      r['area'][0]<box.x1 and r['area'][2]>box.x0 for r in records)):
+            # A short introduction directly above display math can look
+            # like a header. Keep the ink intact and supply its translation.
+            label = '正文补译'
         elif role in ('table_footnote','figure_footnote') and readable(text):
             label = '图表注释'
         elif role in ('table','abandon','figure') and CAPTION.match(text) and readable(text):

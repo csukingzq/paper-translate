@@ -128,6 +128,8 @@ def translate(request, data_dir, config_path, on_progress=None):
                                    prepared_output=prepared, locked=True)
         except Exception as exc:
             outputs._cleanup(prepared)
+            if request.get('besideSource'):
+                raise RuntimeError(f'PDF2zh 翻译失败：{exc}') from exc
             raise RuntimeError(f'识别 PDF 已保留：{mineru_pdf}\nPDF2zh 翻译失败：{exc}') from exc
         result.update(mineru=str(mineru_pdf), source=str(source), selected_pages=selected,
                       mineru_version=VERSION, mineru_tier=TIER, recognition_cached=cached, engine='mineru')

@@ -1,6 +1,6 @@
-# Native formula protection, Beta 6
+# Native formula protection, 0.2.0
 
-Build with a clean CPython 3.12 interpreter using `python -I tools/build.py --beta6`. The local macOS build has a separate bundle identifier and profile. On first use it reads the standard configuration if present. Future changes and document caches belong to the beta profile. It can reuse a compatible installed runtime. The dedicated beta engine pins PyMuPDF 1.28.2 because the paint callbacks depend on its low-level API.
+Build with a clean CPython 3.12 interpreter using `python -I tools/build.py`. The engine pins PyMuPDF 1.28.2 because the paint callbacks depend on its low-level API. Desktop exports save only the selected PDFs beside their source. Diagnostic reports are available through the engine when `besideSource` is disabled.
 
 The desktop option targets born-digital English papers translated to simplified Chinese. Set `objectLayout` to true to use it through the engine bridge. The existing translation path remains the default for requests that omit this flag.
 
@@ -24,12 +24,7 @@ Run `python -m unittest discover -s work` in the engine environment. Set `PAPER_
 
 Unfamiliar encodings or layouts can lead to grouping errors. Outlined math may not be searchable. English inside protected objects can remain visible. Page-range exports can only preserve internal links to included pages.
 
-## Beta 4 local build
-
-Build the test app with `python tools/build.py --beta4` using the same clean
-runtime as the other builds. Its preferences, cache and local MinerU environment
-live under Paper Translate Beta 4. The native path can reuse a compatible
-installed PDF2zh runtime.
+## Layout analysis and visual checks
 
 - Layout analysis tracks evidence from English word runs and physical lines.
   It keeps conflicting stacks in place when adjacent text can be edited
@@ -49,11 +44,7 @@ installed PDF2zh runtime.
   can still be confused with the start of the bibliography. Body paragraphs
   containing copyright symbols can also be filtered out.
 
-## 0.2.0 Beta 5 (local test)
-
-Build with `tools/build.py --beta5` using the same clean Python as Beta 4.
-The desktop profile is separate. The native text engine still uses the
-local MinerU installation for visual checks. The scan path is independent.
+## Document structure
 
 - `document_structure.preflight` reads text lines across the entire document
   before processing any selection. It retains section decisions, baseline
@@ -81,16 +72,16 @@ local MinerU installation for visual checks. The scan path is independent.
   Compare the source text and rendered pages as well as coverage. Coverage
   excludes anything that never entered a translation candidate.
 
-### Beta 5 local verification build
+### Citation boundaries
 
-The first blind pass is archived separately. The verification build adds
+The engine adds
 independent evidence from repeated author entries with hanging indents,
 protects indented citation continuations before the first right-column
 number, and recognises domain names and paths carried over a physical
 line break within one region. Links still use native glyphs. A broken
 URI across two unrelated regions is not reassembled.
 
-## Beta 6 reading supplements
+## Reading supplements
 
 The native engine keeps its original edit checks. An unrelated Form XObject
 such as a page footer no longer vetoes complete text-run removal. Edits inside

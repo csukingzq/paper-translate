@@ -123,6 +123,18 @@ class PageReading(unittest.TestCase):
                 self.assertEqual(p.get_pixmap(clip=src[i].rect).samples,
                                  src[i].get_pixmap().samples)
 
+    def test_prose_above_display_math(self):
+        with pdf.open() as src:
+            page=src.new_page()
+            page.insert_text((40,80),'The objective function is:')
+            page.insert_text((70,102),'x + y')
+            rows=list(row_records(native_rows(page)))
+            rows[0]['role']='abandon'
+            rows[1]['role']='isolate_formula'
+            self.assertEqual(collect(page,[],dict(lines=rows))[0].rows,[0])
+            rows[1]['role']='table'
+            self.assertFalse(collect(page,[],dict(lines=rows)))
+
     def test_caption_and_reference_roles(self):
         with pdf.open() as src:
             p=src.new_page()
