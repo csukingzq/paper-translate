@@ -19,7 +19,7 @@ if sys.version_info[:2] != (3, 12) or sys.prefix != sys.base_prefix:
 if {d.metadata["Name"].lower() for d in importlib.metadata.distributions()} - {"pip", "setuptools", "wheel"}:
     raise SystemExit("Use a clean runtime (no third-party packages)")
 local = not WIN and sys.argv[1:] == ["--local"]
-name_suffix = " 0.3.1" if local else ""
+name_suffix = " 0.3.2" if local else ""
 if len(sys.argv) != 1 and not local:
     raise SystemExit("Usage: python -I tools/build.py [--local]")
 dist = ROOT / "dist"
@@ -44,10 +44,10 @@ with tempfile.TemporaryDirectory() as scratch:
         launcher.parent.mkdir()
         info = dict(CFBundleIdentifier="com.csukingzq.papertranslate",
                     CFBundleExecutable="PaperTranslate", CFBundleName="Paper Translate" + name_suffix,
-                    CFBundlePackageType="APPL",CFBundleShortVersionString="0.3.1",
-                    CFBundleVersion="15",LSMinimumSystemVersion="14.0",NSHighResolutionCapable=True)
+                    CFBundlePackageType="APPL",CFBundleShortVersionString="0.3.2",
+                    CFBundleVersion="16",LSMinimumSystemVersion="14.0",NSHighResolutionCapable=True)
         if local:
-            info["CFBundleIdentifier"] += ".preview031"
+            info["CFBundleIdentifier"] += ".preview032"
             (resources / "preview").touch()
         subprocess.run(["swiftc","-target","arm64-apple-macos14.0",str(ROOT/"mac/Paper.swift"),
                         "-o",str(launcher)],check=True)
@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as scratch:
         info.update(CFBundleIconFile="Paper.icns", NSPrincipalClass="NSApplication",
                     CFBundleDocumentTypes=[dict(CFBundleTypeName="PDF", CFBundleTypeRole="Viewer",
                                                 LSHandlerRank="Alternate", LSItemContentTypes=["com.adobe.pdf"])],
-                    NSServices=[dict(NSMenuItem={"default":"翻译 PDF（0.3.1 测试版）" if local else "翻译 PDF"}, NSMessage="translatePDF",
+                    NSServices=[dict(NSMenuItem={"default":"翻译 PDF（0.3.2 测试版）" if local else "翻译 PDF"}, NSMessage="translatePDF",
                                      NSPortName=info["CFBundleName"], NSSendFileTypes=["com.adobe.pdf"],
                                      NSSendTypes=["public.file-url","NSFilenamesPboardType"],
                                      NSRequiredContext={})])
@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory() as scratch:
                         str(folder)], check=True)
         verify = ["codesign", "--verify", "--deep", "--strict", "--verbose=2"]
         subprocess.run([*verify, str(folder)], check=True)
-        suffix = "-0.3.1-local" if local else ""
+        suffix = "-0.3.2-local" if local else ""
         package = dist / f"Paper-Translate-macOS-{platform.machine()}{suffix}.tar.gz"
         with tarfile.open(package, "w:gz") as archive:
             archive.add(folder, arcname=folder.name)
