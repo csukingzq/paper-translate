@@ -1,9 +1,9 @@
 name: Desktop
 on:
   push:
-    tags: ['v0.2.0']
+    tags: ['v0.2.1']
     branches: [main]
-    paths: ['release-notes/v0.2.0.md']
+    paths: ['release-notes/v0.2.1.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -58,7 +58,7 @@ jobs:
           tag="$GITHUB_REF_NAME"
           target=(--verify-tag)
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            tag=v0.2.0
+            tag=v0.2.1
             target=(--target "$GITHUB_SHA")
             if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
               echo "Tag $tag already exists; refusing to publish over it."

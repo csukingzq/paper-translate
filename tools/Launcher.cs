@@ -3,9 +3,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("0.2.0.12")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.0.12")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.2.0")]
+[assembly: System.Reflection.AssemblyVersion("0.2.1.13")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.1.13")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.2.1")]
 
 class Launcher {
     [STAThread]

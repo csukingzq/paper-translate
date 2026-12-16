@@ -1,6 +1,6 @@
 # Paper Translate
 
-[下载 v0.2.0 正式版](https://github.com/csukingzq/paper-translate-desktop/releases/tag/v0.2.0)
+[下载 v0.2.1 正式版](https://github.com/csukingzq/paper-translate-desktop/releases/tag/v0.2.1)
 
 ## 使用方法
 

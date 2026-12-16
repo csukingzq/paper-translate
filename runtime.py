@@ -70,6 +70,10 @@ def prepare(recognition):
 
 
 def run():
+    if sys.platform == "darwin":
+        # Child interpreters also import stdlib and worker code from the
+        # signed app. Keep bytecode caches outside the sealed bundle.
+        os.environ["PYTHONPYCACHEPREFIX"] = str(DATA / "runtime" / "pycache")
     request = json.load(sys.stdin)
     operation = request.get("operation", "translate")
     if operation in ("cacheList","cacheClear"):

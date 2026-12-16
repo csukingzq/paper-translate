@@ -42,8 +42,8 @@ with tempfile.TemporaryDirectory() as scratch:
         launcher.parent.mkdir()
         info = dict(CFBundleIdentifier="com.csukingzq.papertranslate",
                     CFBundleExecutable="PaperTranslate", CFBundleName="Paper Translate",
-                    CFBundlePackageType="APPL",CFBundleShortVersionString="0.2.0",
-                    CFBundleVersion="12",LSMinimumSystemVersion="14.0",NSHighResolutionCapable=True)
+                    CFBundlePackageType="APPL",CFBundleShortVersionString="0.2.1",
+                    CFBundleVersion="13",LSMinimumSystemVersion="14.0",NSHighResolutionCapable=True)
         subprocess.run(["swiftc","-target","arm64-apple-macos14.0",str(ROOT/"mac/Paper.swift"),
                         "-o",str(launcher)],check=True)
         icons = Path(scratch)/"Paper.iconset"
@@ -58,10 +58,31 @@ with tempfile.TemporaryDirectory() as scratch:
                                      NSSendTypes=["public.file-url","NSFilenamesPboardType"],
                                      NSRequiredContext={})])
         (folder/"Contents/Info.plist").write_bytes(plistlib.dumps(info))
-    subprocess.run([str(launcher),"--smoke-test"],check=True,timeout=35,
-                   env=dict(os.environ,PAPER_TRANSLATE_HOME=str(Path(scratch)/"test-profile")))
+        # swiftc signs only the Mach-O. Seal the complete bundle, including
+        # Info.plist and the bundled runtime, after the last resource change.
+        subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none",
+                        str(folder)], check=True)
+        verify = ["codesign", "--verify", "--deep", "--strict", "--verbose=2"]
+        subprocess.run([*verify, str(folder)], check=True)
+        package = dist / f"Paper-Translate-macOS-{platform.machine()}.tar.gz"
+        with tarfile.open(package, "w:gz") as archive:
+            archive.add(folder, arcname=folder.name)
+
+        # Test what reaches the user. Archive extraction must preserve the
+        # signatures, symlinks and permissions, even in paths with spaces.
+        unpacked = Path(scratch) / "Download check"
+        unpacked.mkdir()
+        subprocess.run(["/usr/bin/tar", "-xzf", str(package), "-C", str(unpacked)], check=True)
+        folder = unpacked / folder.name
+        launcher = folder / "Contents/MacOS/PaperTranslate"
+        subprocess.run([*verify, str(folder)], check=True)
+    env = dict(os.environ, PAPER_TRANSLATE_HOME=str(Path(scratch) / "test-profile"))
+    subprocess.run([str(launcher), "--smoke-test"], check=True, timeout=35, env=env)
     if WIN:
         shutil.make_archive(str(dist/"Paper-Translate-Windows-x64"),"zip",scratch,folder.name)
     else:
-        with tarfile.open(dist/f"Paper-Translate-macOS-{platform.machine()}.tar.gz","w:gz") as archive:
-            archive.add(folder,arcname=folder.name)
+        resources = folder / "Contents/Resources"
+        subprocess.run([str(resources / "python/bin/python3"), "-I", "-B",
+                        str(resources / "runtime.py")], input=b'{"operation":"cacheList"}',
+                       check=True, timeout=35, env=env)
+        subprocess.run([*verify, str(folder)], check=True)
