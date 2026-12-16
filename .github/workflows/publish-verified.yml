@@ -1,0 +1,77 @@
+name: Publish verified desktop build
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-verified.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.event.before == 'f01c560a89eb1c2982c9cbb91af05d0af265761f'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      SOURCE: ${{ github.event.before }}
+      BUILD: '49863899082'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.before }}
+          persist-credentials: false
+      - name: Check source commit and Windows engine tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(gh api "repos/$GH_REPO/actions/runs/$BUILD" --jq .head_sha)" = "$SOURCE"
+          test "$(gh api "repos/$GH_REPO/actions/runs/$BUILD/jobs" --jq '.jobs[] | select(.name=="build (windows-latest)") | .conclusion')" = success
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-windows-latest
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD }}
+          path: packages
+      - name: Verify the locally signed Apple Silicon archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mac=packages/Paper-Translate-macOS-arm64.tar.gz
+          : > "$mac"
+          for blob in \
+            b8a867c23ff981c1c2c840dd0314e885039b0377 \
+            37eee4d0416ca8519e7166c48dcbc5be9efd0803 \
+            a1b9707cd2f1ecf7305892ce7e58f02f6034a358 \
+            297a1c85c04e7b4a44085364fe53cc1772ca36a4 \
+            c82ae570978ff331e75e9abd746edcf7e21ff621 \
+            64d99e1b1754b551ccfaad9b0eacf63ad3c5f2f5 \
+            a99fc27c8c73e46dc428a7ef336f402bbbd077d9 \
+          ; do
+            gh api -H "Accept: application/vnd.github.raw+json" "repos/$GH_REPO/git/blobs/$blob" >> "$mac"
+          done
+          echo "0b18c090f86aefb4178aa1d4f984a0ee33f4a9f6c5ff9163d76339b7b50fce7d  $mac" | sha256sum -c -
+          tar -xOzf "$mac" 'Paper Translate.app/Contents/Info.plist' | grep -F '<string>0.3.2</string>'
+          unzip -tq packages/Paper-Translate-Windows-x64.zip
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          from tarfile import open as open_tar
+          with open_tar('packages/Paper-Translate-macOS-arm64.tar.gz') as mac, ZipFile('packages/Paper-Translate-Windows-x64.zip') as win:
+              for f in [Path('runtime.py'),Path('desktop.py'),*Path('work').glob('*.py')]:
+                  if f.name.startswith('test_'):
+                      continue
+                  data = f.read_bytes().replace(b'\r\n', b'\n')
+                  a = mac.extractfile('Paper Translate.app/Contents/Resources/'+str(f)).read()
+                  b = win.read('Paper Translate/'+str(f))
+                  assert data == a.replace(b'\r\n', b'\n') == b.replace(b'\r\n', b'\n'), f
+          PY
+      - name: Publish both packages from the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create v0.3.2 packages/Paper-Translate-Windows-x64.zip packages/Paper-Translate-macOS-arm64.tar.gz --target "$SOURCE" --latest --title "Paper Translate v0.3.2" --notes-file release-notes/v0.3.2.md
