@@ -1,4 +1,4 @@
-# Native formula protection, 0.2.0
+# Native formula protection, 0.3.0
 
 Build with a clean CPython 3.12 interpreter using `python -I tools/build.py`. The engine pins PyMuPDF 1.28.2 because the paint callbacks depend on its low-level API. Desktop exports save only the selected PDFs beside their source. Diagnostic reports are available through the engine when `besideSource` is disabled.
 
@@ -12,6 +12,13 @@ The desktop option targets born-digital English papers translated to simplified 
 4. `object_translate.py` marks protected content with ordered placeholders. Invalid responses trigger bounded retries and then sentence groups with local numbering. Failed sentences can stay in English. Invalid global numbering blocks the edit.
 5. `object_typeset.py` fits translations to original anchors first. Adjacent paragraphs in one column may share whitespace within the group boundaries. Headers, figures, tables and display math constrain movement.
 6. `object_engine.py` tests edits on disposable page copies. MuPDF filters remove text by original paint positions and remove only assigned line paints. The engine checks remaining glyphs, rendered objects and protected zones. A failed edit causes a rebuild from the original page, including withdrawal of dependent reflow. `object_links.py` relocates supported internal and web links.
+
+When the sanitizer touches unrelated glyphs, the engine retries with complete
+text-show operations. A disposable copy tags single line strokes and text runs
+with separate probe colours. A formula rule must match one transformed line
+by its endpoints and stroke width. Replacing its paint operator with the PDF
+end-path operator keeps subsequent strokes independent. Ambiguous matches
+reject the transaction. Probe colours never enter the exported file.
 
 ## Verification
 
@@ -81,23 +88,21 @@ number, and recognises domain names and paths carried over a physical
 line break within one region. Links still use native glyphs. A broken
 URI across two unrelated regions is not reassembled.
 
-## Reading supplements
+## In-place recovery
 
-The native engine keeps its original edit checks. An unrelated Form XObject
-such as a page footer no longer vetoes complete text-run removal. Edits inside
-a form still require a separate safe removal path.
+Use `python -I tools/build.py --local` on macOS to build the separately identified test app.
+On first use it reads connection settings from the installed profile. It stores its own
+preferences in Application Support/Paper Translate 0.3.0.
 
-After the in-place pass, `reading.py` collects rejected and partially translated
-regions, long English sequences in translations and selected prose lines outside
-the detected blocks. A usable translation with valid inline objects can be
-laid out again below the original page. Otherwise the engine asks the configured
-provider for Chinese text, masking links and checking the reply. It verifies
-extracted Chinese characters before committing the extended page. The right
-side of a bilingual export gets the same extension. The original page indices
-and top coordinates remain stable.
+After fitting the paragraph, the engine tries adjacent free space. For rejected prose,
+`inplace.py` tries editing only baseline words between frozen formula anchors.
+The trial must preserve unrelated glyphs and pixels. Neither path appends text
+below a page. A monolingual page must keep its source dimensions. Bilingual
+exports place the original and translated pages side by side at the same height.
 
-`fallbackRegions` counts in-place failures even when Chinese is available below.
-`readingPages` and `readingPassages` count committed supplements. Check
-`readingFailures`, `uncoveredRegions`, `uncoveredLines` and each page's
-`reading` entries for remaining gaps. These checks cannot prove semantic
-accuracy or detect all prose within figures, tables or image-only documents.
+`pinnedRegions` counts local edits. `verifiedObjects` counts moved expressions
+and references compared against isolated source outlines. A spatial comparison
+checks for local loss or displaced strokes even when total ink mass is unchanged.
+It cannot detect a source glyph that was never associated with the object.
+Use `reviewPages`, `uncoveredRegions` and `uncoveredLines` to locate suspected
+gaps. These heuristics do not certify completeness or mathematical correctness.

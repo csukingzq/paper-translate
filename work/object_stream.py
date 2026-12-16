@@ -66,6 +66,9 @@ def remove(page, regions, *, isolate=False, descend_forms=False):
             for g in row:
                 if g.text.strip():
                     positions[int(g.x)].append((g.x, g.y))
+        paths.extend((r,region) for r in getattr(region,'emphasis',()))
+        if getattr(region,'underline',None):
+            paths.append((region.underline, region))
         paths.extend((r, region) for o in region.objects for r in o.rules)
 
     class PaintFilter(m.PdfSanitizeFilterOptions2):
@@ -122,13 +125,15 @@ def erase_complete_runs(page, regions):
     """Remove whole text-show operators on streams sensitive to sanitization.
 
     Measure ownership on a disposable, colour-tagged copy. The output never
-    receives probe colours. Mixed runs, paths and unsupported
-    operators stay on the normal engine path. The caller must still validate
+    receives probe colours. Only a uniquely matched, independently
+    stroked line may move with a formula. The caller must still validate
     surviving glyphs, protected ink and the final placement.
     """
     refs = page.get_contents()
+    lines = [rule for r in regions for obj in r.objects for rule in obj.rules]
     if (len(refs) != 1 or
-            any(obj.rules for r in regions for obj in r.objects)):
+            any(getattr(r,'underline',None) or getattr(r,'emphasis',()) for r in regions) or
+            any(rule.mask or not rule.width for rule in lines)):
         return False
     from pypdf.generic import ContentStream, DecodedStreamObject, FloatObject
     data = page.read_contents()
@@ -146,11 +151,19 @@ def erase_complete_runs(page, regions):
     if len(ops) >= 65535:
         return False
     tagged = []
+    strokes = set()
     for i, (args, op) in enumerate(ops):
         if op in (b'"',) or (op == b'Tr' and args[0] != 0):
             return False
         if op in (b'Tj', b'TJ'):
             tagged.append(([FloatObject(v/255) for v in (79, i >> 8, i & 255)], b'rg'))
+        if (lines and op == b'S' and i >= 2 and i+1 < len(ops)
+                and ops[i-2][1] == b'm' and ops[i-1][1] == b'l'
+                and ops[i+1][1] == b'Q'):
+            # Match using the actual transformed endpoints in the probe,
+            # not raw PDF distances. Q restores the stroke colour.
+            strokes.add(i)
+            tagged.append(([FloatObject(v/255) for v in (83, i >> 8, i & 255)], b'RG'))
         if op == b'Do':
             # A page number or watermark Form can inherit the last probe
             # colour. It is a separate stream, never a removable page run.
@@ -178,6 +191,23 @@ def erase_complete_runs(page, regions):
             return False
         stream.operations = tagged
         probe.update_stream(probe[0].get_contents()[0], stream.get_data())
+        removed = set()
+        if lines:
+            paths = probe[0].get_drawings()
+            for rule in lines:
+                matches = [p for p in paths if p['type']=='s' and len(p['items'])==1
+                           and p['items'][0][0]=='l' and not p['closePath']
+                           and abs(p['width']-rule.width)<.01
+                           and all(abs(x-y)<.02 for x,y in zip(p['rect'],rule.rect))]
+                if len(matches)!=1:
+                    return False
+                color = [round(c*255) for c in matches[0]['color'] or ()]
+                if len(color)!=3 or color[0]!=83:
+                    return False
+                index = color[1]*256+color[2]
+                if index not in strokes or index in removed:
+                    return False
+                removed.add(index)
         for span in probe[0].get_texttrace():
             color = [round(c*255) for c in span['color']]
             if len(color) != 3 or color[0] != 79:
@@ -201,7 +231,10 @@ def erase_complete_runs(page, regions):
         return False
     # Td/Tm establish subsequent positions. If a later operator depends
     # on the lost advance, the independent origin comparison rejects it.
-    stream.operations = [op for i,op in enumerate(ops) if owners.get(i) != {True}]
+    # End the matched path without painting it. Removing only S would
+    # leave a live path that a later stroke could accidentally repaint.
+    stream.operations = [([], b'n') if i in removed else op for i,op in enumerate(ops)
+                         if owners.get(i) != {True}]
     buf = stream.get_data()
     ref = page.parent.get_new_xref()
     page.parent.update_object(ref, '<<>>')

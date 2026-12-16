@@ -207,6 +207,14 @@ def render(page, regions, atlas, fonts):
                     page.show_pdf_page(where, atlas, item.index, clip=item.ink)
             else:
                 x, y = where
+                if r.underline and where == r.placements[0][1]:
+                    prefix = re.match(r'[^。！？：]{2,40}[。：]', item)
+                    if prefix:
+                        size = r.size*scale
+                        width = sum(f.text_length(t, fontsize=size)
+                                    for t,f in text_runs(prefix[0],face.font))
+                        page.draw_line((x,y+.14*size),(x+width,y+.14*size),
+                                       color=r.underline.color,width=.035*size)
                 for text, font in text_runs(item, face.font):
                     name = face.name
                     if font is not face.font:
@@ -245,16 +253,48 @@ def gray(page, clip=None, zoom=2):
     return np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height,pix.width)
 
 
+def same_ink(a,b):
+    """Compare in both directions, allowing a single antialiasing pixel.
+    A missing small script can be negligible in total mass, so check
+    spatial residuals locally as well as the aggregate."""
+    mass=float((255-a).sum())
+    if mass<1 or abs(float((255-b).sum())/mass-1)>.13:
+        return False
+    h,w=map(max,zip(a.shape,b.shape))
+    if not h or not w or any(abs(i-j)>2 for i,j in zip(a.shape,b.shape)):
+        return False
+    def mask(img):
+        return np.pad(img<190,((0,h-img.shape[0]),(0,w-img.shape[1])))
+    left,right=mask(a),mask(b)
+    for source,target in ((left,right),(right,left)):
+        pad=np.pad(target,1)
+        covered=np.logical_or.reduce([pad[i:i+h,j:j+w] for i in range(3) for j in range(3)])
+        diff=source & ~covered
+        if diff.sum()>max(4,.012*source.sum()):
+            return False
+        if diff.sum()>4:
+            # Test local windows so a long expression cannot hide a lost exponent.
+            y,x=np.nonzero(diff)
+            if max(Counter(zip(y//12,x//12)).values())>5:
+                return False
+    return True
+
+
 def check_vectors(page, regions, atlas):
     """Check actual ink at each destination, including superscripts."""
     for r in regions:
         for item, rect, scale in r.placements:
             if not isinstance(item, Vector):
                 continue
-            original = gray(atlas[item.index], item.ink, 4*scale)
+            # Rasterize on the very same subpixel grid as the destination.
+            transform = pdf.Matrix(4*scale, 0, 0, 4*scale,
+                                   4*(rect.x0-item.ink.x0*scale),
+                                   4*(rect.y0-item.ink.y0*scale))
+            pix = atlas[item.index].get_pixmap(matrix=transform, colorspace=pdf.csGRAY,
+                                               clip=item.ink, annots=False)
+            original = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height,pix.width)
             actual = gray(page, rect, 4)
-            base = float((255-original).sum())
-            if base < 1 or abs(float((255-actual).sum())/base-1) > .13:
+            if not same_ink(original,actual):
                 yield r, item
 
 

@@ -263,7 +263,7 @@ def insert_intro(c,regions,zones):
                     if not part.is_empty)
     zones[:] = keep
     regions.append(c.region)
-    c.action='补译引导句'
+    c.action='原位恢复引导句'
 
 
 class VisualRepair:
@@ -332,5 +332,5 @@ class VisualRepair:
         rejected = guarded + sum(e['action']=='保留原文' for e in events)
         return dict(version=VERSION,failure=self.failure,status='partial' if rejected and self.status=='ok' else self.status,
                     localGuards=guarded,candidates=len(events),cacheHits=self.hits,accepted=len(events)-rejected,
-                    recoveredText=sum(e['action']=='补译引导句' for e in events),
+                    recoveredText=sum(e['action']=='原位恢复引导句' for e in events),
                     protectedUrlRegions=[n+1 for n,r in self.links if not r.error],events=events)

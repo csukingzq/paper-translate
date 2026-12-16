@@ -139,10 +139,9 @@ class Window:
                 info=event["value"].get("diagnostics", {})
                 if "translatedRegions" in info:
                     message = f"原位翻译 {info['translatedRegions']} 区"
-                    if info.get('readingPassages'):
-                        message += f" · 页底补译 {info['readingPassages']} 段"
-                    if info.get('readingFailures') or info.get('uncoveredRegions') or info.get('uncoveredLines'):
-                        message = '部分内容未完成补译 · ' + message
+                    if info.get('reviewPages'):
+                        pages = '、'.join(map(str,info['reviewPages'][:5]))
+                        message += ' · 请核对第 ' + pages + (' 等页' if len(info['reviewPages'])>5 else ' 页')
                     if info.get('scanPages'):
                         message += ' · 含扫描底图，建议核对识别结果'
                     if info.get('vision',{}).get('status')=='unavailable':
@@ -325,7 +324,7 @@ class CompactWindow(Window):
         win.grab_set()
         panel=ttk.Frame(win,padding=20)
         panel.pack(expand=True,fill="both")
-        engine=ttk.Combobox(panel,state="readonly",values=("PDF2zh","扫描件 · MinerU","公式保护与页底补译"),width=34)
+        engine=ttk.Combobox(panel,state="readonly",values=("PDF2zh","扫描件 · MinerU","公式保护与原位翻译"),width=34)
         engine.current(self.mode.get())
         ttk.Label(panel,text="翻译引擎").grid(row=0,column=0,padx=8,sticky="w")
         engine.grid(row=0,column=1,pady=8,sticky="ew")

@@ -18,12 +18,14 @@ if sys.version_info[:2] != (3, 12) or sys.prefix != sys.base_prefix:
     raise SystemExit("Use uv-managed CPython 3.12 outside a venv")
 if {d.metadata["Name"].lower() for d in importlib.metadata.distributions()} - {"pip", "setuptools", "wheel"}:
     raise SystemExit("Use a clean runtime (no third-party packages)")
-if len(sys.argv) != 1:
-    raise SystemExit("Usage: python -I tools/build.py")
+local = not WIN and sys.argv[1:] == ["--local"]
+name_suffix = " 0.3.0" if local else ""
+if len(sys.argv) != 1 and not local:
+    raise SystemExit("Usage: python -I tools/build.py [--local]")
 dist = ROOT / "dist"
 dist.mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory() as scratch:
-    folder = Path(scratch) / ("Paper Translate" + ("" if WIN else ".app"))
+    folder = Path(scratch) / ("Paper Translate" + name_suffix + ("" if WIN else ".app"))
     resources = folder if WIN else folder / "Contents/Resources"
     resources.mkdir(parents=True)
     for name in ["desktop.py", "runtime.py", "README.md", "LICENSE", "LICENSE-MIT",
@@ -41,9 +43,12 @@ with tempfile.TemporaryDirectory() as scratch:
         launcher = folder / "Contents/MacOS/PaperTranslate"
         launcher.parent.mkdir()
         info = dict(CFBundleIdentifier="com.csukingzq.papertranslate",
-                    CFBundleExecutable="PaperTranslate", CFBundleName="Paper Translate",
-                    CFBundlePackageType="APPL",CFBundleShortVersionString="0.2.1",
-                    CFBundleVersion="13",LSMinimumSystemVersion="14.0",NSHighResolutionCapable=True)
+                    CFBundleExecutable="PaperTranslate", CFBundleName="Paper Translate" + name_suffix,
+                    CFBundlePackageType="APPL",CFBundleShortVersionString="0.3.0",
+                    CFBundleVersion="14",LSMinimumSystemVersion="14.0",NSHighResolutionCapable=True)
+        if local:
+            info["CFBundleIdentifier"] += ".preview030"
+            (resources / "preview").touch()
         subprocess.run(["swiftc","-target","arm64-apple-macos14.0",str(ROOT/"mac/Paper.swift"),
                         "-o",str(launcher)],check=True)
         icons = Path(scratch)/"Paper.iconset"
@@ -53,7 +58,7 @@ with tempfile.TemporaryDirectory() as scratch:
         info.update(CFBundleIconFile="Paper.icns", NSPrincipalClass="NSApplication",
                     CFBundleDocumentTypes=[dict(CFBundleTypeName="PDF", CFBundleTypeRole="Viewer",
                                                 LSHandlerRank="Alternate", LSItemContentTypes=["com.adobe.pdf"])],
-                    NSServices=[dict(NSMenuItem={"default":"翻译 PDF"}, NSMessage="translatePDF",
+                    NSServices=[dict(NSMenuItem={"default":"翻译 PDF（0.3.0 测试版）" if local else "翻译 PDF"}, NSMessage="translatePDF",
                                      NSPortName=info["CFBundleName"], NSSendFileTypes=["com.adobe.pdf"],
                                      NSSendTypes=["public.file-url","NSFilenamesPboardType"],
                                      NSRequiredContext={})])
@@ -64,7 +69,8 @@ with tempfile.TemporaryDirectory() as scratch:
                         str(folder)], check=True)
         verify = ["codesign", "--verify", "--deep", "--strict", "--verbose=2"]
         subprocess.run([*verify, str(folder)], check=True)
-        package = dist / f"Paper-Translate-macOS-{platform.machine()}.tar.gz"
+        suffix = "-0.3.0-local" if local else ""
+        package = dist / f"Paper-Translate-macOS-{platform.machine()}{suffix}.tar.gz"
         with tarfile.open(package, "w:gz") as archive:
             archive.add(folder, arcname=folder.name)
 

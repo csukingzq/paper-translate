@@ -6,9 +6,12 @@ private let accent = Color(red: 0.04, green: 0.51, blue: 0.46)
 private typealias LocalState<Value> = SwiftUI.State<Value>
 private typealias JSON = [String: Any]
 private let resources = Bundle.main.resourceURL!
-private let profile = ProcessInfo.processInfo.environment["PAPER_TRANSLATE_HOME"]
+private let preview = Bundle.main.bundleIdentifier == "com.csukingzq.papertranslate.preview030"
+private let customHome = ProcessInfo.processInfo.environment["PAPER_TRANSLATE_HOME"]
+private let profile = customHome
     .map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser
-    .appendingPathComponent("Library/Application Support/Paper Translate")
+    .appendingPathComponent("Library/Application Support")
+    .appendingPathComponent(preview ? "Paper Translate 0.3.0" : "Paper Translate")
 
 private struct Preferences {
     var address = "https://api.deepseek.com/v1"
@@ -19,13 +22,18 @@ private struct Preferences {
 
     init() {
         let url = profile.appendingPathComponent("config.json")
-        guard let data = try? Data(contentsOf: url),
+        // A preview may read the installed connection once. Its own
+        // engine choice, files, cache and subsequent writes are isolated.
+        let firstRun = preview && customHome == nil && !FileManager.default.fileExists(atPath: url.path)
+        let source = firstRun ? profile.deletingLastPathComponent()
+            .appendingPathComponent("Paper Translate/config.json") : url
+        guard let data = try? Data(contentsOf: source),
               let obj = try? JSONSerialization.jsonObject(with: data) as? JSON else { return }
         address = obj["base_url"] as? String ?? address
         model = obj["model"] as? String ?? ""
         key = obj["api_key"] as? String ?? ""
         // Keep the connection when upgrading from the old two-file default.
-        guard obj["settingsVersion"] as? Int == 2 else { return }
+        guard !firstRun, obj["settingsVersion"] as? Int == 2 else { return }
         engine = obj["objectLayout"] as? Bool == true ? 2 : (obj["recognition"] as? Bool == true ? 1 : 0)
         if let mode = obj["outputFormat"] as? String, ["mono","dual","both"].contains(mode) {
             format = mode
@@ -193,12 +201,14 @@ private final class Model: ObservableObject {
             results += paths.map { URL(fileURLWithPath: $0) }
             successful = !paths.isEmpty
             let d = data["diagnostics"] as? JSON ?? [:]
-            if ["readingFailures","uncoveredRegions","uncoveredLines"].contains(where: { (d[$0] as? Int ?? 0)>0 }) {
-                note = "部分内容未能补译，请核对译文"
-            } else if !(d["scanPages"] as? [Int] ?? []).isEmpty && note.isEmpty {
+            let pages = d["reviewPages"] as? [Int] ?? []
+            if !(d["scanPages"] as? [Int] ?? []).isEmpty {
                 note = "含扫描页面，可用扫描件模式重新识别"
-            } else if (d["readingPassages"] as? Int ?? 0)>0 && note.isEmpty {
-                note = "部分译文附在对应页下方"
+            } else if !pages.isEmpty {
+                let list = pages.prefix(5).map { String($0) }.joined(separator: "、")
+                let more = pages.count > 5 ? "等" : ""
+                let prefix = files.count > 1 ? files[index].lastPathComponent + " · " : ""
+                note = prefix + "部分原文保留，请核对第 " + list + more + " 页"
             }
         case "error": failure = event["error"] as? String ?? "翻译失败"
         default: break
@@ -400,7 +410,7 @@ private struct PreferencesView: View {
                 GridRow {
                     Text("翻译引擎")
                     Picker("",selection:$values.engine) {
-                        Text("公式保护与页底补译").tag(2)
+                        Text("公式保护与原位翻译").tag(2)
                         Text("PDF2zh").tag(0)
                         Text("扫描件 · MinerU Standard → PDF2zh").tag(1)
                     }.labelsHidden()
@@ -489,7 +499,7 @@ private final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
                         styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
         window.isReleasedWhenClosed=false
         window.delegate=self
-        window.title="Paper Translate"
+        window.title = preview ? "Paper Translate 0.3.0" : "Paper Translate"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent=true
         window.backgroundColor = .controlBackgroundColor

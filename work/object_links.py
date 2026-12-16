@@ -8,7 +8,7 @@ from object_layout import Vector
 
 def remap(box, regions, source=None, output=None, offset=0):
     for r in regions:
-        if r.error or not (r.original_box or r.box).intersects(box):
+        if r.error or getattr(r,'pinned',False) or not (r.original_box or r.box).intersects(box):
             continue
         for obj, dest, _ in r.placements:
             if isinstance(obj, Vector) and obj.ink.intersects(box):

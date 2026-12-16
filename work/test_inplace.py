@@ -1,0 +1,256 @@
+import unittest
+from unittest.mock import Mock
+
+import pymupdf as pdf
+
+from inplace import inline_captions, repair, slots
+import numpy as np
+from object_layout import (Glyph, Region, Vector, analyze, anchor, mark_wrapped_citations,
+                           native_rows, tokenize)
+from object_stream import erase_complete_runs
+from object_typeset import check_erasure, origins, same_ink
+
+
+class PageReading(unittest.TestCase):
+    def test_page_numbers_in_separate_form_survive(self):
+        with pdf.open() as src, pdf.open() as footer:
+            foot = footer.new_page(width=100, height=25)
+            foot.insert_text((5,15),'Page 3')
+            p = src.new_page()
+            p.insert_text((45,75),'Read this complete sentence.')
+            p.show_pdf_page(pdf.Rect(200,730,300,755),footer,0)
+            p.clean_contents()
+            regions,_ = analyze(p,[('plain text',1,(30,60,460,81))])
+            before = origins(p)
+            self.assertTrue(erase_complete_runs(p,regions))
+            self.assertFalse(check_erasure(before,p,regions))
+            self.assertEqual(p.get_text().strip(),'Page 3')
+
+    def test_untouched_form_cannot_own_an_edit(self):
+        with pdf.open() as src, pdf.open() as inset:
+            inset.new_page(width=150,height=60).insert_text((8,30),'Inside the form')
+            p=src.new_page()
+            p.show_pdf_page(pdf.Rect(20,80,170,140),inset,0)
+            p.clean_contents()
+            regions,_=analyze(p,[('plain text',1,(20,80,170,140))])
+            self.assertFalse(erase_complete_runs(p,regions))
+            self.assertIn('Inside',p.get_text())
+
+    def test_bare_links_are_not_prose(self):
+        with pdf.open() as src:
+            page = src.new_page()
+            page.insert_text((32,100),'www.example.org/papers')
+            audit = {}
+            regions,_ = analyze(page,[('plain text',1,(20,75,490,115))],urls=True,audit=audit)
+            self.assertFalse(regions)
+            self.assertEqual(audit['lines'][0]['role'],'metadata')
+
+    def test_same_mass_moved_or_missing_exponent(self):
+        before = np.full((60, 450), 255, np.uint8)
+        before[15:42, :420] = 0
+        before[4:8, 422:426] = 0
+        after = before.copy()
+        self.assertTrue(same_ink(before, after))
+        after[4:8, 422:426] = 255
+        self.assertFalse(same_ink(before, after))
+        after[49:53, 422:426] = 0
+        self.assertEqual(before.sum(), after.sum())
+        self.assertFalse(same_ink(before, after))
+
+    def glyphs(self, text):
+        return [Glyph(ch, i*6, 90, 10, 'Times', pdf.Rect(i*6,80,i*6+6,92))
+                for i,ch in enumerate(text)]
+
+    def test_scripts_stay_in_one_vector(self):
+        row = self.glyphs('where x₂⁻¹ is fixed')
+        region = Region('plain text', pdf.Rect(0,78,180,93), [row], size=10)
+        region.source = tokenize(row,region)
+        self.assertEqual(region.source,'where {M1} is fixed')
+        self.assertEqual(''.join(g.text for g in region.objects[0].glyphs),'x₂⁻¹')
+        self.assertEqual([p.source for p in slots(region)],['where','is fixed'])
+
+    def test_wrapped_reference_does_not_consume_words(self):
+        rows = [self.glyphs(s) for s in ('see [12,','13] for details')]
+        mark_wrapped_citations(rows)
+        region = Region('plain text', pdf.Rect(0,70,180,93), rows, size=10)
+        self.assertEqual([tokenize(row,region) for row in rows],
+                         ['see {M1}', '{M2} for details'])
+        self.assertEqual([o.kind for o in region.objects],['ref','ref'])
+
+    def test_upper_left_integral_origin(self):
+        sign = Glyph('´',35,92,10,'esint10',pdf.Rect(35,92,41,104))
+        self.assertAlmostEqual(anchor([sign],10),100)
+
+    def test_equation_number_is_protected_next_to_display(self):
+        with pdf.open() as doc:
+            page = doc.new_page()
+            page.insert_text((55,90),'This follows directly from relation (A9)')
+            box = page.search_for('(A9)')[0]
+            boxes = [('plain text',1,(45,71,453,103)), ('formula_caption',1,box)]
+            self.assertEqual(list(inline_captions(page,boxes)),boxes[:1])
+            boxes.append(('isolate_formula',1,(280,70,335,105)))
+            self.assertEqual(list(inline_captions(page,boxes)),boxes)
+
+    def test_pinned_formula_and_page_geometry(self):
+        with pdf.open() as doc, pdf.open() as atlas:
+            page = doc.new_page(width=320,height=220)
+            page.insert_text((40,100),'where')
+            page.insert_text((90,100),'x')
+            page.insert_text((96,94),'2',fontsize=7)
+            clip = pdf.Rect(86,80,107,110)
+            original = page.get_pixmap(clip=clip, matrix=pdf.Matrix(5,5)).samples
+            row = next(native_rows(page))[0]
+            r = Region('plain text',pdf.Rect(39,87,108,104),[row],size=11,
+                       source='where',error='原区域空间不足')
+            tr=Mock()
+            tr.llm_translate.return_value='其中'
+            repair(doc,{0:[r]},{0:[]},atlas,tr,1,lambda *args:None,[{}])
+            self.assertTrue(r.pinned)
+            self.assertIn('其中',doc[0].get_text())
+            self.assertEqual(doc[0].rect,pdf.Rect(0,0,320,220))
+            self.assertEqual(original,doc[0].get_pixmap(clip=clip,matrix=pdf.Matrix(5,5)).samples)
+
+    def test_reserved_area_is_never_overwritten(self):
+        with pdf.open() as doc, pdf.open() as atlas:
+            page=doc.new_page()
+            page.insert_text((40,100),'A protected sentence.')
+            r=Region('plain text',page.rect,[next(native_rows(page))[0]],
+                     size=11,source='A protected sentence.',error='文字区域重叠')
+            tr=Mock()
+            repair(doc,{0:[r]},{0:[page.rect]},atlas,tr,1,lambda *args:None,[{}])
+            tr.llm_translate.assert_not_called()
+            self.assertFalse(r.pinned)
+            self.assertIn('protected',page.get_text())
+
+    def test_overpainted_diacritic_stays_with_base(self):
+        row = self.glyphs('The H¨older estimate')
+        row[5].x = row[6].x
+        region = Region('plain text', pdf.Rect(0,78,180,93), [row], size=10)
+        self.assertEqual(tokenize(row,region),'The {M1} estimate')
+        self.assertEqual(''.join(g.text for g in region.objects[0].glyphs),'H¨older')
+
+    def test_italic_sentence_keeps_variables(self):
+        with pdf.open() as doc:
+            page=doc.new_page()
+            page.insert_text((40,100),'[Assumption] For each x and any two different environments,',
+                             fontname='tiit')
+            page.insert_text((40,114),'the following proposition gives several examples.',fontname='tiit')
+            rs,_=analyze(page,[('plain text',1,(35,85,420,120))])
+            self.assertFalse(rs[0].error)
+            self.assertIn('For each {M1} and any two',rs[0].source)
+            self.assertEqual(''.join(g.text for g in rs[0].objects[0].glyphs),'x')
+
+    def test_underbrace_requires_return_to_same_line(self):
+        from object_layout import attached_limits
+        first = self.glyphs('the series x')
+        brace = Glyph('z',59,96,10,'CMEX10',pdf.Rect(59,96,72,99))
+        limit = Glyph('k',64,105,7,'CMMI7',pdf.Rect(64,100,68,107))
+        rest = self.glyphs(' and here')
+        for g in rest:
+            g.x += 72
+            g.rect += (72,0,72,0)
+        rows = [first,[brace],[limit],rest]
+        rest[0].y=115
+        self.assertEqual(len(list(attached_limits(rows,10))),4)
+        rest[0].y=90
+        self.assertEqual(len(list(attached_limits(rows,10))),1)
+        self.assertTrue(brace.locked and limit.locked)
+
+    def test_heading_line_not_a_fraction_rule(self):
+        from object_layout import heading_rule
+        row = self.glyphs('The first case. Then')
+        region = Region('plain text', pdf.Rect(0,78,180,93), [row], size=10)
+        line = pdf.Rect(0,91,90,91)
+        self.assertTrue(heading_rule(region,line,90))
+        region.objects.append(Vector('math',row[5:9],90))
+        self.assertFalse(heading_rule(region,line,90))
+
+    def test_shaded_listings_require_fixed_pitch(self):
+        from inplace import listing_boxes
+        for font in ['cour','helv']:
+            with pdf.open() as doc:
+                page=doc.new_page()
+                for i in range(5):
+                    y=100+12*i
+                    page.draw_rect((55,y,277,y+12),color=None,fill=(.95,.95,.95))
+                    page.insert_text((60,y+9),'example = calculate(some_data)',fontsize=9,fontname=font)
+                self.assertEqual(bool(list(listing_boxes(page))),font=='cour')
+
+    def test_overlapping_operator_and_limits_move_together(self):
+        from object_engine import bind_overlaps
+        upper = Vector('math',self.glyphs('∑'),100,ink=pdf.Rect(20,90,33,106))
+        lower = Vector('math',self.glyphs('i=1'),108,ink=pdf.Rect(19,98,53,112))
+        other = Vector('math',self.glyphs('y'),108,ink=pdf.Rect(100,98,113,112))
+        r = Region('plain text',pdf.Rect(0,85,180,115),objects=[upper,lower,other],
+                   source='Let {M1} {M2} equal {M3}.',size=10)
+        draw=Mock()
+        bind_overlaps(r,draw)
+        self.assertEqual(r.source,'Let {M1} equal {M2}.')
+        self.assertEqual(len(r.objects),2)
+        self.assertEqual(r.objects[0].baseline,108)
+        self.assertEqual(r.objects[0].glyphs,upper.glyphs+lower.glyphs)
+        self.assertIs(r.objects[1],other)
+        draw.assert_called_once_with(r.objects[0])
+
+    def test_overlapping_ink_across_prose_cannot_be_merged(self):
+        from object_engine import bind_overlaps
+        objects=[Vector('math',self.glyphs(t),100,ink=pdf.Rect(20,90,33,106)) for t in ('x','y')]
+        r=Region('plain text',pdf.Rect(0,85,180,115),objects=objects,
+                 source='Let {M1} and {M2} be positive.',size=10)
+        draw=Mock()
+        bind_overlaps(r,draw)
+        self.assertTrue(r.error)
+        draw.assert_not_called()
+        self.assertEqual(r.objects,objects)
+
+    def test_article_or_pronoun_with_script_is_a_math_nucleus(self):
+        for text in ['I2','A3','a²','Igt']:
+            row=self.glyphs(text+' is fixed')
+            if text!='a²':
+                for g in row[1:len(text)]:
+                    g.size=7
+                    g.y+=2
+            r=Region('plain text',pdf.Rect(0,78,180,93),[row],size=10)
+            self.assertEqual(tokenize(row,r),'{M1} is fixed')
+            self.assertEqual(''.join(g.text for g in r.objects[0].glyphs),text)
+
+    def _rule_page(self,doc,repeat=False):
+        from object_stream import rules
+        page=doc.new_page()
+        page.insert_text((30,80),'The result follows.')
+        page.insert_text((30,160),'Preserved text.')
+        page.draw_line((60,81),(79,81),width=.4)
+        if repeat:
+            page.draw_line((60,81),(79,81),width=.4)
+        page.draw_line((60,161),(79,161),width=.4)
+        page.clean_contents()
+        row=next(native_rows(page))[0]
+        line=next(rules(page))[1]
+        obj=Vector('math',row[4:10],80,rules=[line])
+        region=Region('plain text',pdf.Rect(28,67,155,85),[row],objects=[obj],size=11)
+        return page,region
+
+    def test_precise_replacement_removes_only_the_owned_rule(self):
+        from object_stream import rules
+        with pdf.open() as doc:
+            page,r=self._rule_page(doc)
+            before=origins(page)
+            self.assertTrue(erase_complete_runs(page,[r]))
+            self.assertFalse(check_erasure(before,page,[r]))
+            self.assertEqual(page.get_text().strip(),'Preserved text.')
+            self.assertEqual([round(b.y0) for b,_ in rules(page)],[161])
+
+    def test_duplicate_rules_are_ambiguous(self):
+        with pdf.open() as doc:
+            page,r=self._rule_page(doc,repeat=True)
+            original=page.read_contents()
+            self.assertFalse(erase_complete_runs(page,[r]))
+            self.assertEqual(page.read_contents(),original)
+
+    def test_mismatched_stroke_width_keeps_the_original(self):
+        with pdf.open() as doc:
+            page,r=self._rule_page(doc)
+            original=page.read_contents()
+            r.objects[0].rules[0].width+=.1
+            self.assertFalse(erase_complete_runs(page,[r]))
+            self.assertEqual(page.read_contents(),original)

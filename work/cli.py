@@ -236,10 +236,8 @@ def translate(request, data_dir, config_path, on_progress, *, cache_source=None,
                     warnings.append('部分视觉检查未完成，已启用原文保护。')
                 if diagnostics.get('scanPages'):
                     warnings.append('扫描底图保持原样，请核对提取的文字。如有缺失请使用 MinerU 扫描件引擎。')
-                if diagnostics.get('readingPassages'):
-                    warnings.append(f"{diagnostics['readingPassages']} 段中文附在对应页下方，保留原排版。")
-                if diagnostics.get('readingFailures') or diagnostics.get('uncoveredRegions') or diagnostics.get('uncoveredLines'):
-                    warnings.append('部分内容未能补译。' if request.get('besideSource') else '部分内容未能补译，详见排版检查.json。')
+                if diagnostics.get('uncoveredRegions') or diagnostics.get('uncoveredLines'):
+                    warnings.append('部分内容已保留原文，请核对标记页。')
                 rows = diagnostics.pop('regions')
                 if not request.get('besideSource'):
                     report = Path(prepared['run_dir']) / '排版检查.json'

@@ -21,6 +21,7 @@ class Glyph:
     prose_face: bool = False
     row_id: int = -1
     link_end: int = 0
+    citation_end: int = 0
 
 
 @dataclass
@@ -52,6 +53,9 @@ class Region:
     retained: int = 0
     local_guards: int = 0
     placements: list = field(default_factory=list)
+    pinned: bool = False
+    underline: object = None
+    emphasis: list = field(default_factory=list)
 
 
 def bounds(rects):
@@ -137,9 +141,9 @@ PROSE = {'plain text', 'title', 'figure_caption', 'table_caption'}
 # A reference with its own punctuation belongs to one object. For Eq. (3)
 # keep the label translatable, but never split the actual number / panel.
 CITATION = re.compile(r'\[(?=[^\[\]]*\d)[^\[\]]{1,75}\]|'
-                      r'(?<=\s)\d+(?:\.\d+)*[a-z]?(?:\([a-z]\))?(?:[–-]\d+)?|\(\d+[a-z]?\)(?:[–-]\(\d+[a-z]?\))*')
+                      r'\([A-Za-z]\d+(?:\.\d+)*\)|(?<=\s)\d+(?:\.\d+)*[a-z]?(?:\([a-z]\))?(?:[–-]\d+)?|\(\d+[a-z]?\)(?:[–-]\(\d+[a-z]?\))*')
 WORD = re.compile(r'[A-Za-zÀ-ɏﬀ-ﬆ]+')
-MATH = re.compile(r'CM(?:MI|SY|EX)|rtx|NewTXMI|txsys|Math|Symbol|MT2|STIX.*(?:It|Sym)', re.I)
+MATH = re.compile(r'CM(?:MI|SY|EX)|MTEX|esint|rtx|NewTXMI|txsys|Math|Symbol|MT2|STIX.*(?:It|Sym)', re.I)
 MARK = re.compile(r'\{M(\d+)\}')
 
 
@@ -147,7 +151,7 @@ def anchor(row, size):
     # CMEX positions the integral / radical at its upper left corner.
     if row[0].locked:
         return median([g.y for g in row] + [row[0].y+row[0].size])
-    if len(row) <= 4 and ('CMEX' in row[0].font or row[0].text == '√'):
+    if len(row) <= 4 and (re.search('CMEX|MTEX|esint',row[0].font,re.I) or row[0].text == '√'):
         return row[0].y + .8*size
     return row_baseline(row, size)
 
@@ -216,11 +220,41 @@ def ordered_fragments(rows, size):
         i = max(i+1,j)
 
 
+def attached_limits(rows,size):
+    """An underbrace and its label can be painted between two runs on
+    the same baseline. Require both the return and horizontal containment."""
+    i=0
+    while i<len(rows):
+        row=rows[i]
+        i+=1
+        if i<len(rows) and re.search(r'CMEX|MTEX|txex',rows[i][0].font,re.I):
+            base=row_baseline(row,size)
+            right=row[-1].rect.x1
+            for j in range(i,min(i+10,len(rows))):
+                group=rows[j]
+                if (j>i and abs(group[0].y-base)<.1*size and
+                        abs(group[0].x-right)<.32*size and len(group)>3):
+                    extra=[g for part in rows[i:j] for g in part]
+                    if (any(g.size<.84*size for g in extra) and
+                            max(g.rect.x1 for g in extra)>right-.5*size):
+                        for g in extra:
+                            g.locked=True
+                        row=row+extra+group
+                        i=j+1
+                    break
+                if any(g.x<row[0].x or g.rect.x1>right+.3*size or
+                       not .2*size < abs(g.y-base) < 1.95*size or
+                       (g.size>.85*size and not MATH.search(g.font))
+                       for g in group if g.text.strip()):
+                    break
+        yield row
+
+
 def join_stacks(rows, size):
     """Join neighbouring fragments in native paint order, including
     vertically stacked fractions. Preserve each glyph's original position."""
     merged = []
-    for row in ordered_fragments(list(fence_groups(rows)), size):
+    for row in ordered_fragments(list(fence_groups(list(attached_limits(rows,size)))), size):
         y = anchor(row, size)
         if merged:
             prev = merged[-1]
@@ -251,11 +285,53 @@ def join_stacks(rows, size):
     return merged
 
 
+def heading_rule(region, line, baseline):
+    """A short, underlined run-in heading must align with both endpoints
+    of a prose prefix. No formula glyphs or script baselines are allowed."""
+    if not region.rows or not .05 < (line.y0-baseline)/region.size < .44:
+        return False
+    first = [g for g in region.rows[0] if g.text.strip() and g.x < line.x1-.2]
+    if (not first or abs(first[0].x-line.x0)>.7 or abs(first[-1].rect.x1-line.x1)>.7
+            or first[-1].text not in '.:' or any(abs(g.y-baseline)>.4 for g in first)):
+        return False
+    protected = {id(g) for o in region.objects for g in o.glyphs}
+    label = re.match(r'^\([a-zA-Z]\)', ''.join(g.text for g in first))
+    if any(id(g) in protected or g.locked for g in first[3 if label else 0:]):
+        return False
+    prefix = ''.join(g.text for g in region.rows[0] if g.x<line.x1-.2)
+    return len(re.findall(r'[A-Za-z]{3,}',prefix))>=2
+
+
+def prose_underline(region, line, baselines):
+    """Accept an emphasis line only if both ends coincide with one
+    ordinary word, with no attached scripts, vertical stacks or symbols."""
+    locked={id(g) for o in region.objects for g in o.glyphs}
+    for row,base in zip(region.rows,baselines):
+        if not .055*region.size < line.y0-base < .23*region.size:
+            continue
+        for m in re.finditer(r'\b[a-zA-Z]{5,}\b',''.join(g.text for g in row)):
+            part=row[m.start():m.end()]
+            if (abs(part[0].x-line.x0)<.35 and abs(part[-1].rect.x1-line.x1)<.35 and
+                    all(abs(g.y-base)<.1 and not g.locked and id(g) not in locked
+                        and not MATH.search(g.font) for g in part) and
+                    not any(line.x0<g.x<line.x1 and 0 < g.y-line.y0<region.size
+                            and g.size<.86*region.size for g in row)):
+                return True
+    return False
+
+
 def bind_rules(region, drawings, baselines, ink, above=.89):
     """Each horizontal mark needs a unique owner in a single physical row."""
+    region.underline = None
+    region.emphasis.clear()
     for p, rule in drawings:
+        # Compare a painted rule at its centre, not its upper edge.
+        # A stretched stencil at the cap height can straddle the cutoff.
         if (not ink.intersects(p + (-.1,-.1,.1,.1)) or
-                not min(baselines)-region.size*above < p.y0 < max(baselines)+region.size*.24):
+                not min(baselines)-region.size*above < (p.y0+p.y1)/2 < max(baselines)+region.size*.24):
+            continue
+        if rule and not region.underline and heading_rule(region,p,baselines[0]):
+            region.underline = rule
             continue
         matches = []
         for obj in region.objects:
@@ -264,8 +340,17 @@ def bind_rules(region, drawings, baselines, ink, above=.89):
             left = min(g.x for g in obj.glyphs)
             right = max(g.rect.x1 for g in obj.glyphs)
             margin = .42*region.size
+            # A fraction inside a subscript may sit below the baseline.
+            # Require small glyphs on both sides of that exact bar.
+            scripts = [g for g in obj.glyphs if p.x0 <= (g.x+g.rect.x1)/2 <= p.x1
+                       and g.size < .87*region.size]
+            fraction = (any(g.y < p.y0 for g in scripts)
+                        and any(g.y > p.y1+.15*region.size for g in scripts))
+            extension = any(g.locked and re.search('CMEX|MTEX|txex',g.font,re.I)
+                            and abs(g.y-p.y1)<.1*region.size for g in obj.glyphs)
+            below = .66 if fraction or extension else .25
             if (left-margin <= p.x0 and right+margin >= p.x1 and
-                    -1.39*region.size < p.y0-obj.baseline < .25*region.size):
+                    -1.39*region.size < p.y0-obj.baseline < below*region.size):
                 matches.append(obj)
         if len(matches) > 1:
             # Prefer the object whose glyphs touch the rule, not a
@@ -277,6 +362,9 @@ def bind_rules(region, drawings, baselines, ink, above=.89):
             matches.sort(key=distance)
             if distance(matches[0])+.5 < distance(matches[1]):
                 matches = matches[:1]
+        if not matches and rule and prose_underline(region,p,baselines):
+            region.emphasis.append(rule)
+            continue
         if rule is None or len(matches) != 1:
             region.error = '矢量线归属不明确'
             return
@@ -311,20 +399,33 @@ def tokenize(row, region, protect=()):
                 (c.size < size * .85 and not (region.kind=='title' and c.text.isupper()))
                 or (MATH.search(c.font) and not c.prose_face)
                 or re.search(r'(?:Pi\d+|[-_]ent\d+)$', c.font, re.I)
+                or unicodedata.decomposition(c.text).startswith(('<sub>', '<super>'))
                 or unicodedata.category(c.text) in ('Sm', 'Sk', 'Mn', 'Co') or ord(c.text) == 127
                 or '\u2190' <= c.text <= '\u21ff' or '\u0370' <= c.text <= '\u03ff' or c.text in '˜ˆ˘˙¯∞∂⟨⟩'):
             labels[i] = 'math'
     for m in WORD.finditer(text):
         a, b = m.span()
-        if m.group() in ('Var','log','lim','exp','sin','cos','det','max','min','arg','Norm') and (
+        # Article/pronoun exceptions do not apply to a nucleus with an
+        # attached script. Publishers can encode I₂ as plain I + shifted 2,
+        # or combine a variable and its alphabetic index in one word.
+        attached = (a+1<len(row) and not row[a+1].text.isspace()
+                    and row[a+1].x-row[a].rect.x1 < .25*size
+                    and (unicodedata.decomposition(row[a+1].text).startswith(('<sub>', '<super>'))
+                         or (row[a+1].size < .86*row[a].size
+                             and abs(row[a+1].y-row[a].y)>.09*size
+                             and row[a+1].text.isalnum())))
+        if attached and b-a<=5:
+            labels[a:b] = ['math']*(b-a)
+        elif m.group() in ('Var','log','lim','exp','sin','cos','det','max','min','arg','Norm') and (
                 re.match(r'\s*[\[(]', text[b:]) or any(labels[max(0,a-2):a])):
             labels[a:b] = ['math']*(b-a)
         elif (b-a <= 4 and any(re.search('Italic|Oblique', c.font, re.I) for c in row[a:b])
-                and all(re.search('Italic|Oblique|Bold', c.font, re.I) for c in row[a:b])):
+                and all(re.search('Italic|Oblique|Bold', c.font, re.I) for c in row[a:b])
+                and not (b-a>1 and all(c.prose_face for c in row[a:b]))):
             labels[a:b] = ['math']*(b-a)
         elif b-a == 1 and (not a or text[a-1] not in "’'") and (m.group() not in ('a', 'A', 'I')
                          or re.match(r'\s*[/=+×−≤≥]', text[b:]) or
-                         re.search('Italic|Oblique|Bold', row[a].font, re.I)):
+                         re.search('Ital|Oblique|Bold', row[a].font, re.I)):
             labels[a] = 'math'
         elif not any(labels[a:b]):
             labels[a:b] = ['word']*(b-a)
@@ -369,6 +470,27 @@ def tokenize(row, region, protect=()):
     for m in re.finditer(r'(?:\{\s*)?(?:\(\d+[a-z]?\)\s*,\s*)*\(\d+[a-z]?\)(?:\s*,|\s*\}(?:\s*[–−-]\s*\(\d+\))?)?', text):
         if '{' in m[0] or '}' in m[0]:
             labels[m.start():m.end()] = ['math'] * len(m[0])
+    # Keep both physical pieces of a wrapped reference opaque. A closing
+    # bracket is often painted by the math font on the following line.
+    protect = list(protect)
+    for i,g in enumerate(row):
+        if g.citation_end and not any(a<g.citation_end and b>i for a,b,_ in protect):
+            protect.append((i,g.citation_end,'ref'))
+    # In older TeX documents an accent is a separate paint overlapping
+    # the next letter. Preserve the entire name as one original outline.
+    for match in re.finditer(r"[A-Za-z]*(?:[¨ˇ´][A-Za-z]+)+",text):
+        a,b = match.span()
+        if (sum(c.isalpha() for c in match[0]) < 3 or
+                any(a<end and start<b for start,end,_ in protect)):
+            continue
+        accents = [i for i in range(a,b) if not text[i].isalpha()]
+        if not all(g.font==row[a].font and abs(g.size-size)<.12*size and
+                   not MATH.search(g.font) for g in row[a:b]):
+            continue
+        if all(abs(row[i].x-row[i+1].x)<.36*size
+               and abs(row[i].y-row[i+1].y)<.52*size
+               and row[i].font == row[i+1].font for i in accents):
+            protect.append((a,b,'ref'))
     # Explicit spans have independent boundaries, even next to another formula.
     for a, b, kind in protect:
         labels[a:b] = [kind]*(b-a)
@@ -418,8 +540,13 @@ def native_rows(page):
     # Text extraction can attach a combining mark to the preceding
     # character. PDF paint origins determine where its outline belongs.
     marks = {}
+    encoded_ink = set()
     for span in page.get_texttrace():
         for code, _, pos, _ in span['chars']:
+            # A malformed CMap may decode a painted fence or integral as
+            # a space/control. Only override it at a traced, unmapped glyph.
+            if code == 0xfffd:
+                encoded_ink.add((round(pos[0],2),round(pos[1],2)))
             if 0 <= code <= 0x10ffff and unicodedata.combining(chr(code)):
                 marks.setdefault(chr(code), []).append(pos)
     for block in page.get_text('rawdict', flags=flags)['blocks']:
@@ -427,6 +554,9 @@ def native_rows(page):
             row = [Glyph(c['c'], *c['origin'], s['size'], s['font'], pdf.Rect(c['bbox']))
                    for s in line['spans'] for c in s['chars'] if len(c['c']) == 1]
             for g in row:
+                if g.text.isspace() and (round(g.x,2),round(g.y,2)) in encoded_ink:
+                    g.text = '\ue000'
+                    g.locked = True
                 if g.text in marks:
                     x,y = min(marks[g.text], key=lambda p: abs(p[0]-g.x)+abs(p[1]-g.y))
                     if abs(x-g.x)+abs(y-g.y) < 1.6*g.size:
@@ -509,6 +639,42 @@ def bibliography_rows(rows, regions, page, previous):
     return excluded, previous
 
 
+def mark_wrapped_citations(rows):
+    """Protect complete numeric citations crossing a physical newline."""
+    for first, second in zip(rows,rows[1:]):
+        left = ''.join(g.text for g in first)
+        right = ''.join(g.text for g in second)
+        start = re.search(r'\[\s*\d+[,:;\s][^\[\]]{0,75}$',left)
+        end = re.match(r'[^\[\]]{0,75}\]',right)
+        if start and end and not LINK.search(start[0]+end[0]):
+            first[start.start()].citation_end = len(first)
+            second[0].citation_end = end.end()
+
+
+def fixed_frames(page, drawings):
+    """Closed, empty edge decorations are obstacles, not fraction bars.
+    PDF generators can paint all four sides as independent stencil images.
+    """
+    sides = [p['rect'] for p in page.get_drawings() if p['rect'].width < .05
+             and 3 < p['rect'].height < 14 and p['type'] == 's']
+    sides.extend(pdf.Rect(i['bbox']) for i in page.get_image_info()
+                 if not i['colorspace'] and i['bpc']==1 and i['width']==i['height']==1
+                 and 0<pdf.Rect(i['bbox']).width<1.6 and 3<pdf.Rect(i['bbox']).height<14)
+    for a in sides:
+        for b in sides:
+            if abs(a.y0-b.y0)>.25 or abs(a.y1-b.y1)>.25 or abs(b.x1-a.x0-a.height)>1:
+                continue
+            box = pdf.Rect(a.x0,a.y0,b.x1,b.y1)+(-.35,-.35,.35,.35)
+            bars = [p for p,_ in drawings if p.tl in box and p.br in box]
+            if len(bars)!=2:
+                continue
+            top,bottom = sorted(bars,key=lambda p:p.y0)
+            if (abs(top.y0-a.y0)<.65 and abs(bottom.y1-a.y1)<.65
+                    and all(abs(p.x0-a.x1)<.7 and abs(p.x1-b.x0)<.7 for p in bars)
+                    and not page.get_textbox(box).strip()):
+                yield box
+
+
 def mark_wrapped_links(rows):
     """Keep each physical piece of a URI on its own original baseline.
 
@@ -582,6 +748,17 @@ def analyze(page, boxes, bibliography=False, *, urls=False, audit=None, review=N
     rows = list(native_rows(page))
     records = list(row_records(rows))
     body_fonts = prose_fonts(rows)
+    # A theorem may set its entire prose in italics. Infer this from
+    # recurring long words without relaxing single-letter math protection.
+    italic=Counter()
+    for line,horizontal in rows:
+        if horizontal:
+            for m in re.finditer(r'[A-Za-z]{5,}', ''.join(g.text for g in line)):
+                face=line[m.start()].font
+                if (re.search('Italic|Oblique',face,re.I) and not MATH.search(face)
+                        and all(g.font==face for g in line[m.start():m.end()])):
+                    italic[face]+=1
+    body_fonts.update(font for font,count in italic.items() if count>=4)
     for line, _ in rows:
         for g in line:
             g.prose_face = g.font in body_fonts
@@ -598,7 +775,7 @@ def analyze(page, boxes, bibliography=False, *, urls=False, audit=None, review=N
         visible = [c for c in row if c.text.strip()]
         y = median(c.y for c in visible)
         size = median(c.size for c in visible)
-        if len(visible) <= 4 and ('CMEX' in visible[0].font or visible[0].text == '√'):
+        if len(visible) <= 4 and (re.search('CMEX|MTEX|esint',visible[0].font,re.I) or visible[0].text == '√'):
             y = anchor(visible, size)
         center = pdf.Point((visible[0].x + visible[-1].rect.x1)/2, y - .32*size)
         record = records[i]
@@ -646,6 +823,29 @@ def analyze(page, boxes, bibliography=False, *, urls=False, audit=None, review=N
                 ''.join(c.text for c in row)):
             continue
         r.rows.append(row)
+    # Recover list items missed between aligned neighbours. A bullet,
+    # multiple aligned peers and ordinary horizontal prose must agree.
+    # Protected blocks and the bibliography have already claimed their rows.
+    bullets=[i for i,(row,h) in enumerate(rows) if h and
+             records[i]['role'] in ('object','unassigned') and row[0].text=='•']
+    for i in bullets:
+        row=rows[i][0]
+        size=row[0].size
+        if (records[i]['role']!='unassigned' or
+                not any(j!=i and abs(rows[j][0][0].x-row[0].x)<.35*size and
+                        abs(rows[j][0][0].y-row[0].y)<10*size for j in bullets)):
+            continue
+        group=[row]
+        for j in range(i+1,min(i+5,len(rows))):
+            line,h=rows[j]
+            if (not h or records[j]['role']!='unassigned' or j in bullets or
+                    abs(line[0].x-row[0].x)>1.5*size or
+                    not .9*size < line[0].y-group[-1][0].y < 1.6*size):
+                break
+            group.append(line)
+        box=bounds(g.rect for line in group for g in line if g.text.strip())
+        if not any(box.intersects(z) for z in protected):
+            regions.append(Region('plain text',box,group))
     # Do not allocate the gap between two runs if it contains stationary ink.
     runs = []
     for r in regions:
@@ -667,15 +867,7 @@ def analyze(page, boxes, bibliography=False, *, urls=False, audit=None, review=N
     drawings = list(rules(page))
     # Proof end marks consist of two vertical and two horizontal strokes.
     # Keep them stationary and reserve their right margin.
-    sides = [p['rect'] for p in page.get_drawings() if p['rect'].width < .05
-             and 3 < p['rect'].height < 14 and p['type'] == 's']
-    fixed = []
-    for a in sides:
-        for b in sides:
-            if (abs(a.y0-b.y0)<.2 and abs(a.y1-b.y1)<.2 and abs(b.x0-a.x0-a.height)<1):
-                box = pdf.Rect(a.x0,a.y0,b.x0,b.y1)+(-.3,-.3,.3,.3)
-                if sum(p.tl in box and p.br in box for p,_ in drawings) == 2:
-                    fixed.append(box)
+    fixed = list(fixed_frames(page,drawings))
     drawings = [(p,rule) for p,rule in drawings if not any(
         p.tl in box and p.br in box for box in fixed)]
     for r in regions:
@@ -704,6 +896,7 @@ def analyze(page, boxes, bibliography=False, *, urls=False, audit=None, review=N
                 if right > r.box.x1 and top < r.box.y1 and bottom > r.box.y0:
                     edge = min(edge, left-1)
             r.box.x1 = max(r.box.x1,edge)
+        mark_wrapped_citations(r.rows)
         if urls:
             mark_wrapped_links(r.rows)
         r.source = ' '.join(tokenize(row, r, list(url_spans(row)) if urls else ()) for row in r.rows)
