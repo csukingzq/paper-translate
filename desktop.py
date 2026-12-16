@@ -10,7 +10,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, font, messagebox, ttk
 
-from runtime import APP, BETA, INITIAL_CONFIG, DATA, WINDOWS, model_config
+from runtime import APP, BETA, BETA3, BETA4, BETA5, BETA6, INITIAL_CONFIG, DATA, WINDOWS, model_config
 from cache_ops import cache_list, clear_cache
 from cli import exclusive
 from pages import parse
@@ -22,7 +22,7 @@ class Window:
         self.process = None
         self.events = queue.Queue()
         self.last_output = None
-        name = "Paper Translate 0.2.0 Beta 2" if BETA else "Paper Translate"
+        name = "Paper Translate Beta 6" if BETA6 else "Paper Translate Beta 5" if BETA5 else "Paper Translate Beta 4" if BETA4 else "Paper Translate Beta 3" if BETA3 else "Paper Translate 0.2.0 Beta 2" if BETA else "Paper Translate"
         root.title(name + " · PDF 翻译")
         self.style(root)
         root.geometry("900x590")
@@ -91,8 +91,8 @@ class Window:
         ttk.Label(api, text="翻译引擎").grid(row=1, sticky="w", pady=(8, 3))
         self.engine = ttk.Combobox(api, state="readonly", width=1, font=self.normal,
                                    values=["PDF2zh", "MinerU Standard → PDF2zh（扫描件）",
-                                           "公式保护（英译中 · Beta 2）"])
-        self.engine.current(2 if config.get("objectLayout", BETA) else int(bool(config.get("recognition"))))
+                                           "中文精读 · 公式保护与页底补译（Beta 6）" if BETA6 else "全文结构 + MinerU 公式保护（Beta 5）" if BETA5 else "公式保护 + MinerU 局部核验（Beta 4）" if BETA4 else "公式保护 + MinerU 视觉纠错（Beta 3）" if BETA3 else "公式保护（英译中 · Beta 2）"])
+        self.engine.current(2 if ((BETA3 or BETA4 or BETA5 or BETA6) and not DATA.joinpath("config.json").exists()) or config.get("objectLayout", BETA) else int(bool(config.get("recognition"))))
         self.engine.grid(row=2, column=0, columnspan=2, sticky="ew")
         field(api, 3, "接口地址", "base_url", "https://api.deepseek.com/v1")
         field(api, 5, "模型名称", "model")
@@ -270,13 +270,16 @@ class Window:
                 self.progress["value"]=100
                 info=event["value"].get("diagnostics", {})
                 if "translatedRegions" in info:
-                    message = (f"已翻译 {info['translatedRegions']} 区，回退 {info['fallbackRegions']} 区"
-                               f" · 公式 {info['inlineObjects']} 组 · 引用 {info['referenceObjects']} 组")
-                    if info.get('partialRegions'):
-                        message += f" · 部分保留 {info['partialRegions']} 区"
-                    if info.get('bitmapCount'):
-                        message += f" · 公式图像 {info['bitmapCount']} 组"
-                    if info.get("unchangedPages"):
+                    message = f"原位翻译 {info['translatedRegions']} 区"
+                    if info.get('readingPassages'):
+                        message += f" · 页底补译 {info['readingPassages']} 段"
+                    if info.get('readingFailures') or info.get('uncoveredRegions') or info.get('uncoveredLines'):
+                        message = '部分内容未完成补译 · ' + message
+                    if info.get('scanPages'):
+                        message += ' · 含扫描底图，建议核对识别结果'
+                    if info.get('vision',{}).get('status')=='unavailable':
+                        message += ' · MinerU 暂不可用'
+                    if info.get('unchangedPages'):
                         message += f" · {len(info['unchangedPages'])} 页原样保留"
                     self.status.set(message + " · 详见排版检查.json")
                 else:

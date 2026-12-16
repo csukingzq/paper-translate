@@ -32,7 +32,7 @@ def valid_pdf(path, count):
         return False
 
 
-def run_worker(source, target, data_dir, progress):
+def local_environment(data_dir):
     python = python_path(data_dir)
     if not python.is_file():
         raise RuntimeError('未安装 MinerU，请选择 MinerU 引擎并点击“一键准备环境”。')
@@ -43,6 +43,11 @@ def run_worker(source, target, data_dir, progress):
     for key in list(env):
         if key.startswith(('MINERU_API_', 'MINERU_VLM_')) or key in ('MINERU_CONFIG', 'DSH_PDF_API_KEY', 'OPENAI_API_KEY'):
             env.pop(key)
+    return python, env
+
+
+def run_worker(source, target, data_dir, progress):
+    python, env = local_environment(data_dir)
     with tempfile.TemporaryFile() as logs:
         child = subprocess.Popen([str(python), '-u', str(Path(__file__).with_name('mineru_host.py'))],
                                  stdin=subprocess.PIPE, stdout=logs, stderr=logs, env=env,

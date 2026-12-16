@@ -1,6 +1,8 @@
 """Measure, fit and verify whole regions before committing any change."""
 from collections import Counter
 from io import BytesIO
+from functools import lru_cache
+from itertools import groupby
 from pathlib import Path
 import re
 
@@ -32,9 +34,20 @@ class Typeface:
         self.font = pdf.Font(fontbuffer=self.buffer) if self.buffer else pdf.Font('china-s')
 
 
+@lru_cache(maxsize=1)
+def latin_font():
+    return pdf.Font('tiro')
+
+
+def text_runs(text, font):
+    """Use the same widths and glyphs when measuring and drawing names."""
+    for native, chars in groupby(text, lambda c: bool(font.has_glyph(ord(c)))):
+        yield ''.join(chars), font if native else latin_font()
+
+
 def plan(region, font, factors=(1, .97, .94, .91, .88, .85, .82, .79, .76)):
-    region.placements.clear()
     """Every unit has an advance and two distances from the baseline."""
+    region.placements.clear()
     size = region.size
     tokens = []
     for part in TOKEN.findall(region.translated):
@@ -44,10 +57,13 @@ def plan(region, font, factors=(1, .97, .94, .91, .88, .85, .82, .79, .76)):
             tokens.append((obj, obj.ink.width + .28*size, obj.baseline-obj.ink.y0,
                            obj.ink.y1-obj.baseline))
         else:
-            if not all(font.has_glyph(ord(c)) for c in part):
-                region.error = '缺少译文字形'
-                return
-            tokens.append((part, font.text_length(part, fontsize=size), .86*size, .19*size))
+            width = 0
+            for text, face in text_runs(part, font):
+                if face is not font and not all(face.has_glyph(ord(c)) for c in text):
+                    region.error = '缺少译文字形'
+                    return
+                width += face.text_length(text, fontsize=size)
+            tokens.append((part, width, .86*size, .19*size))
     for factor in factors:
         lines = []
         width = region.box.width / factor
@@ -141,9 +157,41 @@ def share_space(regions, fonts, zones):
     fit_column(group, fonts)
 
 
-def erase(page, regions):
+def erase(page, regions, *, descend_forms=False):
     from object_stream import remove
-    return remove(page, regions)
+    return remove(page, regions, descend_forms=descend_forms)
+
+
+def clear_overhangs(page, ready, regions, zones):
+    """Measure surviving ink after erasure. A detector box can include
+    whitespace or clip the bottom of a denominator. Move the translation
+    only when the space below it is unoccupied."""
+    for r in ready:
+        box, size = r.box, r.size
+        shift = 0
+        for z in zones:
+            if not (z.y0 < box.y0 < z.y1 < box.y0 + .5*size and z.height > size
+                    and (z & box).width > .5*size):
+                continue
+            clip = pdf.Rect(max(box.x0,z.x0), box.y0-size, min(box.x1,z.x1), z.y1+.2*size)
+            pix = page.get_pixmap(clip=clip, matrix=pdf.Matrix(4,4),
+                                  colorspace=pdf.csGRAY, annots=False)
+            pixels = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width)
+            ys = np.nonzero(pixels < 170)[0]
+            if ys.size:
+                shift = max(shift, (pix.y+int(ys.max())+1)/4 + .13*size - box.y0)
+        if not shift:
+            continue
+        extra = pdf.Rect(box.x0, box.y1, box.x1, box.y1+shift+.12*size)
+        if (extra not in page.rect or any(extra.intersects(z) for z in zones)
+                or any(extra.intersects(other.box) for other in regions if other is not r)
+                or np.any(gray(page, extra) < 230)):
+            continue
+        delta = (0, shift, 0, shift)
+        r.box = box + delta
+        r.placements = [(item, p+delta if isinstance(item, Vector) else (p[0],p[1]+shift), scale)
+                        for item,p,scale in r.placements]
+        r.reflow = True
 
 
 def render(page, regions, atlas, fonts):
@@ -158,7 +206,14 @@ def render(page, regions, atlas, fonts):
                 else:
                     page.show_pdf_page(where, atlas, item.index, clip=item.ink)
             else:
-                page.insert_text(where, item, fontsize=r.size*scale, fontname=face.name)
+                x, y = where
+                for text, font in text_runs(item, face.font):
+                    name = face.name
+                    if font is not face.font:
+                        name = 'PTLatin'
+                        page.insert_font(fontname=name, fontbuffer=font.buffer)
+                    page.insert_text((x, y), text, fontsize=r.size*scale, fontname=name)
+                    x += font.text_length(text, fontsize=r.size*scale)
 
 
 def origins(page):

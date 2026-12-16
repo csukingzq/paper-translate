@@ -224,19 +224,27 @@ def translate(request, data_dir, config_path, on_progress, *, cache_source=None,
                 'outputFormat': mode,
                 'structured_layout': True,
                 'objectLayout': objects,
+                **({'visualRepair': str(data_dir)} if objects and request.get('visualRepair') else {}),
                 'preserve_formula_offsets': mt2,
             }, on_progress)
             diagnostics.update(result.get('diagnostics') or {})
             if objects:
+                if request.get('visionUnavailable'):
+                    diagnostics['vision'] = {'status': 'unavailable'}
+                vision = diagnostics.get('vision', {})
+                if vision.get('status') in ('unavailable', 'partial'):
+                    warnings.append('部分视觉检查未完成，已启用原文保护。')
+                if diagnostics.get('scanPages'):
+                    warnings.append('扫描底图保持原样，请核对提取的文字。如有缺失请使用 MinerU 扫描件引擎。')
+                if diagnostics.get('readingPassages'):
+                    warnings.append(f"{diagnostics['readingPassages']} 段中文附在对应页下方，保留原排版。")
+                if diagnostics.get('readingFailures') or diagnostics.get('uncoveredRegions') or diagnostics.get('uncoveredLines'):
+                    warnings.append('部分内容未能补译，详见排版检查.json。')
                 rows = diagnostics.pop('regions')
-                total = diagnostics['fallbackRegions']
-                if total:
-                    warnings.append(f'{total} 个区域已保留原文，详见排版检查.json。')
-                if diagnostics.get('partialRegions'):
-                    warnings.append(f"{diagnostics['partialRegions']} 个区域保留了部分原句，详见排版检查.json。")
                 report = Path(prepared['run_dir']) / '排版检查.json'
                 report.write_text(json.dumps({**diagnostics, 'regions':rows}, ensure_ascii=False, indent=2),
                                   encoding='utf-8')
+                diagnostics.pop('pageAudit', None)
             collected = outputs.collect(prepared, result, {
                 'source': str(source),
                 'pages': selected,

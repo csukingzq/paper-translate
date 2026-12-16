@@ -18,6 +18,9 @@ class Glyph:
     font: str
     rect: pdf.Rect
     locked: bool = False
+    prose_face: bool = False
+    row_id: int = -1
+    link_end: int = 0
 
 
 @dataclass
@@ -47,6 +50,7 @@ class Region:
     reflow: bool = False
     original_box: pdf.Rect = None
     retained: int = 0
+    local_guards: int = 0
     placements: list = field(default_factory=list)
 
 
@@ -57,20 +61,74 @@ def bounds(rects):
     return result
 
 
-REFS = re.compile(r'(?:\d+\.?\s*)?(?:references(?: and notes)?|bibliography)', re.I)
+REFS = re.compile(r'(?:\d+\.?\s*)?(?:references(?: and (?:notes|links))?|bibliography)', re.I)
 APPENDIX = re.compile(r'^(?:[A-Z]\.\s+)?(?:appendix|appendices|supplementary|extra information)\b'
                       r'|^[A-Z]\.\d+\.', re.I)
 
 
+INTRO = re.compile(r'(?:1\.?\s*)?introduction', re.I)
+ENTRY = re.compile(r'^(?:\[(\d{1,3})\]|(\d{1,3})\.?(?=\s+[A-Z]\.))')
+PUBLICATION = re.compile(r'\b(?:18|19|20)\d{2}\b|doi\.org/|arXiv:\d')
+
+
+def reference_start(lines):
+    """Numbered lists without a heading need publication evidence. A
+    single in-text citation or a numbered procedure is insufficient."""
+    labels = []
+    for i, line in enumerate(lines):
+        match = ENTRY.match(line)
+        if match:
+            labels.append((i, int(match[1] or match[2]), bool(match[1])))
+    for (i, n, bracket), (j, m, other) in zip(labels, labels[1:]):
+        if not (n >= 1 and n+1 == m and bracket == other and j-i <= 24):
+            continue
+        first = ' '.join(lines[i:j])
+        tail = ' '.join(lines[j:j+14])
+        if (PUBLICATION.search(first) and PUBLICATION.search(tail)
+                and re.search(r'[A-Z][a-z]{2,}', first)
+                and re.search(r'\b[A-Z]\.|,\s+[A-Z]|et al\.', first)):
+            return i
+    return None
+
+
+def reference_heading(lines, i):
+    """Do not let a table header or a running header latch following pages."""
+    text = lines[i]
+    if not REFS.fullmatch(text):
+        return False
+    tail = [t for t in lines[i+1:i+13] if t]
+    if not tail:
+        return text != text.lower()
+    if re.fullmatch(r"[0-9]{1,6}", tail[0]):
+        # Line-numbered manuscripts often put the margin counter between
+        # the heading and the first entry. A TOC has different numbers.
+        return (text != text.lower() and
+                any(t == str(int(tail[0])+1) for t in tail[1:]) and
+                bool(PUBLICATION.search(' '.join(lines[i+1:i+28]))))
+    if text == text.lower():
+        return bool(ENTRY.match(tail[0]) or reference_start(tail) is not None or
+                    (PUBLICATION.search(tail[0]) and re.search(r',\s*[A-Z]', tail[0])))
+    return True
+
+
+def leaves_bibliography(text, following):
+    # A standalone author initial is common in letter-spaced lists.
+    # A section transition needs an explicit heading, not a capitalized name.
+    if ENTRY.match(text):
+        return False
+    if INTRO.fullmatch(text) or APPENDIX.match(text):
+        return True
+    return bool(re.fullmatch('[A-Z]', text) and APPENDIX.match(following))
+
+
 def bibliography_state(previous, lines):
     lines = [t.strip() for t in lines]
+    start = reference_start(lines) if not previous else None
     for i, text in enumerate(lines):
         following = lines[i+1] if i+1 < len(lines) else ''
-        if REFS.fullmatch(text) and not following.isdigit():
+        if i == start or reference_heading(lines, i):
             previous = True
-        elif previous and (APPENDIX.match(text) or
-                re.search(r'supplementary (?:material|information)', text, re.I) or
-                (re.fullmatch('[A-Z]', text) and re.match('[A-Z][A-Za-z ]{5}', following))):
+        elif previous and leaves_bibliography(text, following):
             previous = False
     return previous
 
@@ -81,7 +139,7 @@ PROSE = {'plain text', 'title', 'figure_caption', 'table_caption'}
 CITATION = re.compile(r'\[(?=[^\[\]]*\d)[^\[\]]{1,75}\]|'
                       r'(?<=\s)\d+(?:\.\d+)*[a-z]?(?:\([a-z]\))?(?:[–-]\d+)?|\(\d+[a-z]?\)(?:[–-]\(\d+[a-z]?\))*')
 WORD = re.compile(r'[A-Za-zÀ-ɏﬀ-ﬆ]+')
-MATH = re.compile(r'CM(?:MI|SY|EX)|rtx|txsys|Math|Symbol|MT2|STIX.*(?:It|Sym)', re.I)
+MATH = re.compile(r'CM(?:MI|SY|EX)|rtx|NewTXMI|txsys|Math|Symbol|MT2|STIX.*(?:It|Sym)', re.I)
 MARK = re.compile(r'\{M(\d+)\}')
 
 
@@ -122,17 +180,62 @@ def fence_groups(rows):
         i += 1
 
 
+def ordered_fragments(rows, size):
+    """Old equation editors paint an inline object by font, often right
+    to left. Regroup only short, overlapping fragments on one baseline."""
+    def short(row):
+        return (len(row) <= 6 and not any(g.locked for g in row)
+                and not re.search('[A-Za-z]{3}', ''.join(
+                    g.text for g in row if g.size > .85*size)))
+
+    i = 0
+    while i < len(rows):
+        j = i
+        base = None
+        while j < len(rows) and short(rows[j]):
+            row = rows[j]
+            y = median(g.y for g in row if g.text.strip())
+            normal = any(.85*size < g.size < 1.2*size for g in row)
+            if (abs(y-(base if base is not None else rows[i][0].y))
+                    > (.66 if normal and base is not None else 1.32)*size):
+                break
+            if normal and base is None:
+                base = y
+            j += 1
+        group = rows[i:j]
+        if (len(group) >= 5 and sum(a[0].x > b[0].x for a,b in zip(group,group[1:])) >= 2
+                and any(unicodedata.category(g.text) == 'Co' for row in group for g in row)):
+            glyphs = sorted((g for row in group for g in row if g.text.strip()), key=lambda g:g.x)
+            if all(b.x-a.rect.x1 < 2*size for a,b in zip(glyphs,glyphs[1:])):
+                for g in glyphs:
+                    g.locked = g.text not in ',.;:'
+                yield glyphs
+                i = j
+                continue
+        yield from rows[i:max(i+1,j)]
+        i = max(i+1,j)
+
+
 def join_stacks(rows, size):
     """Join neighbouring fragments in native paint order, including
     vertically stacked fractions. Preserve each glyph's original position."""
     merged = []
-    for row in fence_groups(rows):
+    for row in ordered_fragments(list(fence_groups(rows)), size):
         y = anchor(row, size)
         if merged:
             prev = merged[-1]
             last = anchor(prev, size)
             gap = row[0].x - prev[-1].rect.x1
             near = abs(y-last) <= .94*size
+            # Some publishers paint a vector arrow and its superscript as
+            # a separate tiny row above the nucleus. Require horizontal
+            # overlap with the last math glyph, not just a close baseline.
+            if (not near and 0 < last-y <= 1.25*size and len(row) <= 4
+                    and all(g.size <= .82*size for g in row)
+                    and MATH.search(prev[-1].font)
+                    and prev[-1].x-.35*size <= row[0].x < prev[-1].rect.x1
+                    and row[-1].rect.x1 <= prev[-1].rect.x1+size):
+                near = True
             # A return to the left margin starts the next line even if
             # the next numerator is raised into the previous line.
             continuation = (row[0].x >= prev[0].x-1.6*size and gap < 4*size
@@ -148,11 +251,11 @@ def join_stacks(rows, size):
     return merged
 
 
-def bind_rules(region, drawings, baselines, ink):
+def bind_rules(region, drawings, baselines, ink, above=.89):
     """Each horizontal mark needs a unique owner in a single physical row."""
     for p, rule in drawings:
         if (not ink.intersects(p + (-.1,-.1,.1,.1)) or
-                not min(baselines)-region.size*.89 < p.y0 < max(baselines)+region.size*.24):
+                not min(baselines)-region.size*above < p.y0 < max(baselines)+region.size*.24):
             continue
         matches = []
         for obj in region.objects:
@@ -180,7 +283,21 @@ def bind_rules(region, drawings, baselines, ink):
         matches[0].rules.append(rule)
 
 
-def tokenize(row, region):
+def prose_fonts(rows):
+    """Prefer observed word runs over a vendor's 'Math' font name."""
+    counts = Counter()
+    for row, horizontal in rows:
+        if not horizontal:
+            continue
+        text = ''.join(g.text for g in row)
+        for match in re.finditer(r'\b[a-z]{4,}\b', text):
+            faces = {c.font for c in row[match.start():match.end()]}
+            if len(faces) == 1:
+                counts[faces.pop()] += 1
+    return {font for font, count in counts.items() if count >= 10 and MATH.search(font)}
+
+
+def tokenize(row, region, protect=()):
     text = ''.join(c.text for c in row)
     baseline = row_baseline(row, region.size)
     size = region.size
@@ -192,9 +309,10 @@ def tokenize(row, region):
             continue
         if (c.locked or abs(c.y - baseline) > size * .12 or
                 (c.size < size * .85 and not (region.kind=='title' and c.text.isupper()))
-                or MATH.search(c.font)
-                or unicodedata.category(c.text) in ('Sm', 'Sk', 'Mn', 'Co')
-                or '\u0370' <= c.text <= '\u03ff' or c.text in '˜ˆ˘˙¯∞∂'):
+                or (MATH.search(c.font) and not c.prose_face)
+                or re.search(r'(?:Pi\d+|[-_]ent\d+)$', c.font, re.I)
+                or unicodedata.category(c.text) in ('Sm', 'Sk', 'Mn', 'Co') or ord(c.text) == 127
+                or '\u2190' <= c.text <= '\u21ff' or '\u0370' <= c.text <= '\u03ff' or c.text in '˜ˆ˘˙¯∞∂⟨⟩'):
             labels[i] = 'math'
     for m in WORD.finditer(text):
         a, b = m.span()
@@ -210,8 +328,12 @@ def tokenize(row, region):
             labels[a] = 'math'
         elif not any(labels[a:b]):
             labels[a:b] = ['word']*(b-a)
+    # A citation can wrap after the figure label. Do not let the math
+    # immediately before it consume the opening bracket.
+    if re.search(r'\[(?:Figs?|Eqs?|Tables?|Refs?)\.?\s+[^\]]*$', text, re.I):
+        labels[text.rindex('[')] = 'word'
     # A TeX accent followed by dotless i inside a word is prose.
-    for m in re.finditer(r'(?<=[A-Za-z])¨ı(?=[A-Za-z])', text):
+    for m in re.finditer(r'(?<=[A-Za-z])[¨´]ı(?=[A-Za-z])', text):
         labels[m.start():m.end()] = ['word','word']
     for m in CITATION.finditer(text):
         a, b = m.span()
@@ -224,21 +346,46 @@ def tokenize(row, region):
                             (a and text[a-1] in 'E𝔼' and not text[a-1].isspace())):
             labels[a:b] = ['math']*(b-a)
             continue
-        if MATH.search(row[a].font) or (a and labels[a-1] == 'math' and text[a-1].isalpha()):
+        if (MATH.search(row[a].font) and not row[a].prose_face) or (a and labels[a-1] == 'math' and text[a-1].isalpha()):
             continue
         if 'math' not in labels[a:b] or text[a] == '[':
             labels[a:b] = ['ref']*(b-a)
 
+    # Keep bracketed variables and units intact when the nucleus or
+    # subscript would otherwise consume only one of the delimiters.
+    for m in re.finditer(r'\[[^\s\[\]]{1,20}\]', text):
+        a,b = m.span()
+        if 'ref' not in labels[a:b] and ('math' in labels[a:b] or
+                (a and 'math' in labels[max(0,a-2):a]) or
+                (b < len(labels) and labels[b] == 'math')):
+            labels[a:b] = ['math'] * (b-a)
+    # Some legacy encodings use punctuation as the ligature or dash
+    # between two parts of a name. Keep the publisher's glyphs as a unit.
+    for m in re.finditer(r'\b[A-Za-z]{2,}[{}"][A-Za-z]{2,}\b', text):
+        if any(g.prose_face for g in row[m.start():m.end()]):
+            labels[m.start():m.end()] = ['math'] * len(m[0])
+    # Set notation can span a line break. Keep braces out of the
+    # translator's placeholder grammar, including incomplete numeric sets.
+    for m in re.finditer(r'(?:\{\s*)?(?:\(\d+[a-z]?\)\s*,\s*)*\(\d+[a-z]?\)(?:\s*,|\s*\}(?:\s*[–−-]\s*\(\d+\))?)?', text):
+        if '{' in m[0] or '}' in m[0]:
+            labels[m.start():m.end()] = ['math'] * len(m[0])
+    # Explicit spans have independent boundaries, even next to another formula.
+    for a, b, kind in protect:
+        labels[a:b] = [kind]*(b-a)
+    boundary = {a for a, _, _ in protect}
     chunks = []
     start = 0
     while start < len(row):
         kind = labels[start]
         end = start + 1
-        if kind == 'ref':
-            while end < len(row) and labels[end] == 'ref' and row[end-1].text != ']':
+        span = next((v for v in protect if v[0] == start), None)
+        if span:
+            _, end, kind = span
+        elif kind == 'ref':
+            while end < len(row) and end not in boundary and labels[end] == 'ref' and row[end-1].text != ']':
                 end += 1
         elif kind not in ('word',):
-            while end < len(row) and labels[end] not in ('word', 'ref'):
+            while end < len(row) and end not in boundary and labels[end] not in ('word', 'ref'):
                 end += 1
             if 'math' not in labels[start:end]:
                 chunks.append(text[start:end])
@@ -263,7 +410,7 @@ def tokenize(row, region):
         region.objects.append(Vector(kind, glyphs, baseline))
         chunks.append('{M%d}' % len(region.objects))
         start = end
-    return unicodedata.normalize('NFKC', ''.join(chunks).strip().replace('¨ı','ï'))
+    return unicodedata.normalize('NFKC', ''.join(chunks).strip().replace('¨ı','ï').replace('´ı','í'))
 
 
 def native_rows(page):
@@ -288,26 +435,165 @@ def native_rows(page):
                 yield row, line['dir'][0] > .99
 
 
-def analyze(page, boxes, bibliography=False):
+def bibliography_rows(rows, regions, page, previous):
+    """Find the bibliography in reading order, including split columns."""
+    texts = [''.join(g.text for g in row).strip() for row, _ in rows]
+    if not previous and not any(REFS.fullmatch(t) or ENTRY.match(t) for t in texts):
+        return set(), False
+    section = previous if hasattr(previous, "matches") else None
+    previous = bool(previous)
+    width = page.width
+    blocks = [r.box for r in regions if r.kind in ('plain text', 'reference')
+              and .23*width < r.box.width < .51*width]
+    gaps = [(min(a.y1,b.y1)-max(a.y0,b.y0), (a.x1+b.x0)/2)
+            for a in blocks for b in blocks if a.x1 < b.x0]
+    overlap, gutter = max(gaps, default=(0, 0))
+    def position(i):
+        g = rows[i][0][0]
+        return (overlap > 0 and g.x >= gutter, g.y)
+    order = sorted(range(len(rows)), key=position)
+    ordered = [texts[i] for i in order]
+    # Running headers can repeat "References" above the conclusion.
+    headings = [j for j,i in enumerate(order) if (reference_heading(ordered, j) or
+                    (REFS.fullmatch(texts[i]) and any(
+                        r.kind == 'title' and pdf.Point(rows[i][0][0].x, rows[i][0][0].y) in r.box
+                        for r in regions)))
+                and not any(r.kind in ('table','figure','abandon') and
+                            pdf.Point(rows[i][0][0].x, rows[i][0][0].y) in r.box for r in regions)
+                and .05*page.height < position(i)[1] < .94*page.height]
+    if section is not None:
+        headings = [j for j,i in enumerate(order) if REFS.fullmatch(texts[i])
+                    and section.matches(rows[i][0][0])]
+    start = headings[0] if headings else reference_start(ordered)
+    if start is None and not previous:
+        return set(), False
+    # A bibliography spanning the bottom of both columns may have
+    # ordinary prose above it on the right. Keep that prose editable.
+    split = None
+    if start is not None and overlap > 0:
+        row = rows[order[start]][0]
+        if row[0].x < gutter < row[-1].rect.x1:
+            split = row[0].y
+        elif row[0].x < gutter:
+            first = next((position(i)[1] for i in order[start:] if not position(i)[0]
+                          and ENTRY.match(texts[i])), None)
+            right = next((position(i)[1] for i in order[start:] if position(i)[0]
+                          and ENTRY.match(texts[i])), None)
+            if first and right and abs(first-right) < 2*row[0].size:
+                split = min(first,right) - row[0].size
+                # Label alignment alone does not establish a shared start.
+                # The right column may begin with the tail of the last
+                # citation on the left, before the next numbered item.
+                right_rows = [i for i in order[start:] if position(i)[0]]
+                entry = next(j for j,i in enumerate(right_rows) if ENTRY.match(texts[i]))
+                label = rows[right_rows[entry]][0][0]
+                top = label.y
+                for i in reversed(right_rows[:entry]):
+                    g = rows[i][0][0]
+                    if top-g.y>1.65*label.size or g.x<label.x+.45*label.size:
+                        break
+                    top = g.y
+                split = min(split,top-.35*label.size)
+    excluded = set()
+    for j,i in enumerate(order):
+        if j == start or j in headings:
+            previous = True
+        elif previous:
+            if split is not None and position(i)[0] and position(i)[1] < split:
+                continue
+            text = texts[i]
+            following = ordered[j+1] if j+1 < len(order) else ''
+            previous = not leaves_bibliography(text, following)
+        if previous:
+            excluded.add(i)
+    return excluded, previous
+
+
+def mark_wrapped_links(rows):
+    """Keep each physical piece of a URI on its own original baseline.
+
+    Restrict continuations to the same region, with lexical evidence for
+    a domain or URL component. Never capture an arbitrary following word.
+    """
+    for first,second in zip(rows,rows[1:]):
+        line = ''.join(g.text for g in first).rstrip()
+        scheme = re.search(r'https?://([^\s<>]*)$',line,re.I)
+        if not scheme or not second:
+            continue
+        rest = ''.join(g.text for g in second)
+        match = re.match(r'\s*([^\s<>]+)', rest)
+        if not match:
+            continue
+        token = match[1].rstrip('.,;:!?)]')
+        if not scheme[1]:
+            if not re.match(r'(?:[\w-]+\.)+[a-z]{2,}(?:[/:?#]|$)',token,re.I):
+                continue
+        elif not (scheme[1].endswith(('/','-','_','?','=')) and
+                  re.search(r'[a-zA-Z0-9][/_?.=-][a-zA-Z0-9]',token)):
+            continue
+        second[0].link_end = match.start(1)+len(token)
+
+
+LINK = re.compile(r'(?:https?://|\bwww\.|\b(?:dx\.)?doi\.org/)[^\s<>]*|[\w.+%-]+@[\w.-]+',re.I)
+
+
+def url_spans(row):
+    text = ''.join(g.text for g in row)
+    end = row[0].link_end if row else 0
+    if end:
+        yield len(text)-len(text.lstrip()), end, 'ref'
+    for m in re.finditer(LINK.pattern + r'|[©®™]', text[end:], re.I):
+        yield end+m.start(), end+m.start()+len(m.group().rstrip('.,;:!?')), 'ref'
+
+
+def audit_line(row, audit):
+    text = ''.join(g.text for g in row)
+    if len(re.findall(r'\b[a-zA-Z]{3,}\b', text)) >= 4:
+        box = bounds(g.rect for g in row if g.text.strip())
+        audit['unassigned'].append([round(v, 1) for v in box])
+
+
+NOTICE = re.compile(r'^(?:copyright\b|©\s*(?:\d{4}|the authors?\b)|all rights reserved\b'
+                    r'|correspond(?:ence|ing author)\b|e-?mail\s*:)', re.I)
+
+
+def row_records(rows):
+    for i,(row,horizontal) in enumerate(rows):
+        box = bounds(g.rect for g in row if g.text.strip())
+        for g in row:
+            g.row_id = i
+        yield dict(id=i, area=[round(v,1) for v in box], role='unclassified')
+
+
+def finish_rows(audit, regions):
+    records = audit.get('lines', [])
+    for number,r in enumerate(regions):
+        for i in {g.row_id for row in r.rows for g in row if g.row_id>=0}:
+            records[i].update(region=number, role='fallback' if r.error else
+                              'partial' if r.retained else 'translated')
+    audit['unassigned'] = [r['area'] for r in records if r['role']=='unassigned']
+    audit['rowCounts'] = dict(Counter(r['role'] for r in records))
+
+
+def analyze(page, boxes, bibliography=False, *, urls=False, audit=None, review=None):
     """Assign each native row at most once. Protected zones win collisions."""
     regions = [Region(kind, pdf.Rect(box)) for kind, _, box in boxes]
     protected = [r.box for r in regions if r.kind not in PROSE]
     rows = list(native_rows(page))
+    records = list(row_records(rows))
+    body_fonts = prose_fonts(rows)
+    for line, _ in rows:
+        for g in line:
+            g.prose_face = g.font in body_fonts
     abstract = None
-    refs = None
-    for row, _ in rows:
-        text = ''.join(c.text for c in row).strip()
-        if not page.number and re.match('abstract\\b', text, re.I):
-            abstract = row[0].y
-        if REFS.fullmatch(text):
-            refs = row[0].y
-    resume_at = len(rows)
-    if bibliography:
-        texts = [''.join(c.text for c in row).strip() for row,_ in rows]
-        for i, text in enumerate(texts):
-            if not bibliography_state(True, texts[i:i+2] if re.fullmatch('[A-Z]', text) else [text]):
-                resume_at = i
-                break
+    excluded, bibliography = bibliography_rows(rows, regions, page.rect, bibliography)
+    if not page.number:
+        for row, _ in rows:
+            text = ''.join(c.text for c in row).strip()
+            if re.match(r'abstract\b', text, re.I):
+                abstract = row[0].y
+    if audit is not None:
+        audit.update(lines=records, nativeRows=len(rows), bibliographyRows=len(excluded), unassigned=[])
     for i, (row, horizontal) in enumerate(rows):
         visible = [c for c in row if c.text.strip()]
         y = median(c.y for c in visible)
@@ -315,18 +601,44 @@ def analyze(page, boxes, bibliography=False):
         if len(visible) <= 4 and ('CMEX' in visible[0].font or visible[0].text == '√'):
             y = anchor(visible, size)
         center = pdf.Point((visible[0].x + visible[-1].rect.x1)/2, y - .32*size)
-        if center.y < page.rect.height*.05 or center.y > page.rect.height*.94:
+        record = records[i]
+        text = ''.join(g.text for g in row).strip()
+        if i in excluded:
+            record['role'] = 'bibliography'
             continue
-        if any(center in rect for rect in protected):
+        if center.y < page.rect.height*.05 or center.y > page.rect.height*.94:
+            record['role'] = 'margin'
+            continue
+        zone = next((r.kind for r in regions if r.kind not in PROSE and center in r.box), None)
+        if zone:
+            record['role'] = zone
+            continue
+        # An equation may expose its entire TeX source as ActualText on
+        # a single narrow glyph. It does not represent a prose line.
+        if (text.startswith('\\') and len(re.findall(r'\\[a-zA-Z]+',text))>=2
+                and re.search(r'[_^{}=]',text)
+                and bounds(g.rect for g in visible).width < 2*size):
+            record['role'] = 'formula_source'
+            continue
+        if NOTICE.match(text):
+            record['role'] = 'metadata'
             continue
         candidates = [r for r in regions if r.kind in PROSE and center in r.box]
         if not candidates:
+            record['role'] = 'fragment' if horizontal else 'rotated'
+            if audit is not None and horizontal:
+                count = len(audit['unassigned'])
+                audit_line(row, audit)
+                if len(audit['unassigned'])>count:
+                    record['role'] = 'unassigned'
+                    if review:
+                        review(page, row, regions)
             continue
         r = min(candidates, key=lambda item: item.box.get_area())
-        if (bibliography and i < resume_at) or (refs and y >= refs-1):
-            continue
         if abstract and y < abstract-1 and r.kind != 'title':
+            record['role'] = 'frontMatter'
             continue
+        record['role'] = 'object'
         if not horizontal or page.rotation:
             r.error = '非水平文字'
         # A summation's upper limit can protrude into the preceding box.
@@ -334,6 +646,24 @@ def analyze(page, boxes, bibliography=False):
                 ''.join(c.text for c in row)):
             continue
         r.rows.append(row)
+    # Do not allocate the gap between two runs if it contains stationary ink.
+    runs = []
+    for r in regions:
+        if not r.rows:
+            continue
+        group = []
+        last = -1
+        for row in r.rows:
+            index = row[0].row_id
+            if group and any(t['role']=='metadata' and
+                             pdf.Rect(t['area']).intersects(r.box) for t in records[last+1:index]):
+                runs.append(Region(r.kind,pdf.Rect(r.box),group,error=r.error))
+                group = []
+            group.append(row)
+            last = index
+        r.rows = group
+        runs.append(r)
+    regions = runs
     drawings = list(rules(page))
     # Proof end marks consist of two vertical and two horizontal strokes.
     # Keep them stationary and reserve their right margin.
@@ -374,14 +704,94 @@ def analyze(page, boxes, bibliography=False):
                 if right > r.box.x1 and top < r.box.y1 and bottom > r.box.y0:
                     edge = min(edge, left-1)
             r.box.x1 = max(r.box.x1,edge)
-        r.source = ' '.join(tokenize(row, r) for row in r.rows)
+        if urls:
+            mark_wrapped_links(r.rows)
+        r.source = ' '.join(tokenize(row, r, list(url_spans(row)) if urls else ()) for row in r.rows)
         bind_rules(r, drawings, baselines, ink)
         if r.source.startswith('Abstract:'):
             r.source = r.source.removeprefix('Abstract:').strip()
             r.kind = 'abstract'
         r.source = re.sub(r'(?<=[a-z])- (?=[a-z])', '', r.source)
+        if urls and any(LINK.search(''.join(g.text for g in row)) for row in r.rows):
+            # Preserve author directories, ORCID lists and bare links.
+            words = WORD.findall(MARK.sub('', r.source))
+            if (len(words) < 4 or sum(w.islower() and len(w)>1 for w in words)<3):
+                for line in r.rows:
+                    for g in line:
+                        records[g.row_id]['role'] = 'metadata'
+                r.rows = []
         if re.search(r'@|https?://|©', r.source) or not re.search(r'[a-zA-Z]{2}', r.source):
+            if audit is not None:
+                for line in r.rows:
+                    count = len(audit['unassigned'])
+                    audit_line(line, audit)
+                    if len(audit['unassigned'])>count:
+                        for g in line:
+                            records[g.row_id]['role'] = 'unassigned'
             r.rows = []
         if r.source.count('[') != r.source.count(']') or '\ufffd' in r.source:
             r.error = '引用跨区或编码异常'
-    return [r for r in regions if r.rows], (bibliography and resume_at == len(rows)) or refs is not None
+    output = []
+    for r in regions:
+        if r.rows:
+            output.extend(separate_stacks(r, drawings, urls))
+    return output, bibliography
+
+
+def separate_stacks(region, drawings, urls):
+    """Keep conflicting physical lines fixed. Translate the disjoint runs.
+
+    No row can change order or be duplicated. Reject the split if the
+    untouched ink overlaps the available box on either side.
+    """
+    rows, size = region.rows, region.size
+    if region.error != '多层或交错文字' or len(rows) < 5 or region.kind != 'plain text':
+        return [region]
+    bases = [row_baseline(row, size) for row in rows]
+    conflicts = [i for i in range(len(rows)-1) if bases[i+1]-bases[i] < .72*size]
+    if not conflicts:
+        return [region]
+    left, right = min(conflicts), max(conflicts)+2
+    # Include raised/lowered neighbours belonging to the same ink band.
+    while left > 0 and min(bases[left:right])-bases[left-1] < 1.15*size:
+        left -= 1
+    while right < len(rows) and bases[right]-max(bases[left:right]) < 1.15*size:
+        right += 1
+    # Reserve protruding script ink once. Recursively using full font
+    # boxes here would grow across an entire tightly set column.
+    if left or right < len(rows):
+        ink = bounds(g.rect for row in rows[left:right] for g in row if g.text.strip())
+        while left and bases[left-1]+.27*size > ink.y0:
+            left -= 1
+        while right < len(rows) and bases[right]-.92*size < ink.y1:
+            right += 1
+    if left < 2:
+        left = 0
+    if len(rows)-right < 2:
+        right = len(rows)
+    if not left and right == len(rows):
+        return [region]
+    fixed = ink
+    parts = []
+    for start,end in ((0,left),(left,right),(right,len(rows))):
+        if start == end:
+            continue
+        band = rows[start:end]
+        ys = bases[start:end]
+        box = pdf.Rect(region.box.x0, min(ys)-.92*size, region.box.x1, max(ys)+.27*size)
+        locked = start == left and end == right
+        if not locked and (box & fixed).height > .06*size:
+            return [region]
+        r = Region(region.kind, box, band, size=size, original_box=pdf.Rect(box))
+        text = ' '.join(tokenize(line, r, list(url_spans(line)) if urls else ()) for line in band)
+        r.source = re.sub(r'(?<=[a-z])- (?=[a-z])', '', text)
+        if locked:
+            r.error = '交错行局部保留'
+        else:
+            if (not re.search('[A-Za-z]{3}',r.source) or r.source.count('[')!=r.source.count(']')
+                    or re.search(r'@|https?://|©|\ufffd',r.source)):
+                return [region]
+            ink = bounds(g.rect for row in band for g in row if g.text.strip())
+            bind_rules(r, drawings, ys, ink)
+        parts.append(r)
+    return parts

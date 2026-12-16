@@ -3,7 +3,23 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows.Forms;
 
-#if BETA2
+#if BETA6
+[assembly: System.Reflection.AssemblyVersion("0.2.0.10")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.0.10")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.2.0-beta.6")]
+#elif BETA5
+[assembly: System.Reflection.AssemblyVersion("0.2.0.9")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.0.9")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.2.0-beta.5")]
+#elif BETA4
+[assembly: System.Reflection.AssemblyVersion("0.2.0.8")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.0.8")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.2.0-beta.4")]
+#elif BETA3
+[assembly: System.Reflection.AssemblyVersion("0.2.0.7")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.0.7")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.2.0-beta.3")]
+#elif BETA2
 [assembly: System.Reflection.AssemblyVersion("0.2.0.6")]
 [assembly: System.Reflection.AssemblyFileVersion("0.2.0.6")]
 [assembly: System.Reflection.AssemblyInformationalVersion("0.2.0-beta.2")]

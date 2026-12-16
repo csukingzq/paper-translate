@@ -110,6 +110,8 @@ async def translate(request):
         from pdf2zh_next.high_level import create_babeldoc_config
         import object_engine
         config = create_babeldoc_config(settings, Path(host['input']))
+        if request.get('visualRepair'):
+            host.update(vision_home=request['visualRepair'], vision_cache=request['cache_dir'])
         result = object_engine.run(config, host, engine_config.output_format(request), emit)
         result.update(type='result', version=version(), lang_in=host['lang_in'],
                       lang_out=host['lang_out'], token_usage={'main': token_usage(config.translator)})

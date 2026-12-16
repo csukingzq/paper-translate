@@ -17,9 +17,13 @@ DATA = Path(os.environ.get("PAPER_TRANSLATE_HOME") or (
     Path(os.environ["LOCALAPPDATA"]) / "Paper Translate" if WINDOWS else
     Path.home() / "Library/Application Support/Paper Translate"))
 BETA = (APP / "beta").is_file()
+BETA6 = (APP / "beta6").is_file()
+BETA5 = (APP / "beta5").is_file()
+BETA4 = (APP / "beta4").is_file()
+BETA3 = (APP / "beta3").is_file()
 STABLE = DATA
 if BETA and not os.environ.get("PAPER_TRANSLATE_HOME"):
-    DATA = STABLE.with_name("Paper Translate Beta 2")
+    DATA = STABLE.with_name("Paper Translate Beta 6" if BETA6 else "Paper Translate Beta 5" if BETA5 else "Paper Translate Beta 4" if BETA4 else "Paper Translate Beta 3" if BETA3 else "Paper Translate Beta 2")
 CONFIG = DATA / "config.json"
 INITIAL_CONFIG = CONFIG if CONFIG.exists() else STABLE / 'config.json'
 MIRRORS = ("https://pypi.tuna.tsinghua.edu.cn/simple", "https://pypi.org/simple")
@@ -113,6 +117,14 @@ def run():
         python = prepare(False)
         if recognition:
             prepare(True)
+        if (BETA3 or BETA4 or BETA5 or BETA6) and request.get("objectLayout"):
+            request["visualRepair"] = True
+            try:
+                prepare(True)
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                status("视觉引擎暂不可用，继续原生翻译")
+                request["visualRepair"] = False
+                request["visionUnavailable"] = True
         script = APP / "work" / ("mineru_cli.py" if recognition else "cli.py")
         completed = subprocess.run([str(python), "-u", str(script)],
                                    input=json.dumps(request).encode())

@@ -232,3 +232,135 @@ class StreamLayout(unittest.TestCase):
             dst.insert_pdf(src)
             copy_group(p,dst[0])
             self.assertEqual(dst.xref_get_key(dst[0].xref,'Group/CS')[1],'/DeviceCMYK')
+
+
+class JournalLayout(unittest.TestCase):
+    def test_right_column_continues_bibliography_above_heading(self):
+        with pdf.open() as doc:
+            p = doc.new_page(width=500, height=550)
+            p.insert_text((265,55), '[25] Author. Some paper.')
+            p.insert_text((265,71), 'A continuation with no label.')
+            p.insert_text((30,55), 'Funding and acknowledgments.')
+            p.insert_text((30,100), 'References')
+            p.insert_text((30,125), '[1] First paper.')
+            blocks = [('plain text',1,rect) for rect in [(25,40,236,200), (260,40,480,200)]]
+            rs, bib = analyze(p,blocks)
+            self.assertTrue(bib)
+            self.assertEqual([r.source for r in rs], ['Funding and acknowledgments.'])
+
+    def test_right_column_heading_keeps_left_conclusion(self):
+        with pdf.open() as doc:
+            p = doc.new_page(width=500,height=550)
+            p.insert_text((265,55),'References')
+            p.insert_text((265,80),'[1] Author. Paper.')
+            p.insert_text((30,130),'Final conclusion.')
+            blocks = [('plain text',1,rect) for rect in [(25,40,236,200), (260,40,480,200)]]
+            rs,bib = analyze(p,blocks)
+            self.assertTrue(bib)
+            self.assertEqual([r.source for r in rs],['Final conclusion.'])
+
+    def test_parallel_reference_lists_leave_right_prose(self):
+        with pdf.open() as doc:
+            p = doc.new_page(width=500,height=550)
+            for x, y, line in [(30,65,'Conclusions.'),(30,125,'[1] A. Author, Optics (2001).'),
+                               (265,65,'Further discussion.'),(265,125,'[2] B. Author, Light (2010).')]:
+                p.insert_text((x,y),line)
+            blocks = [('plain text',1,rect) for rect in [(25,40,236,200), (260,40,480,200)]]
+            rs,bib = analyze(p,blocks)
+            self.assertTrue(bib)
+            self.assertEqual([r.source for r in rs],['Conclusions.', 'Further discussion.'])
+
+    def test_front_references_and_numbered_body(self):
+        self.assertTrue(bibliography_state(False,['References and links','First entry']))
+        self.assertFalse(bibliography_state(True,['Last entry','1. Introduction','Body text']))
+        self.assertFalse(bibliography_state(False,['[1] Compute the integral','[2] Check the result']))
+        self.assertTrue(bibliography_state(True,['[5] A. Smith, Supplementary material (2015)']))
+
+    def test_raised_vector_arrow_needs_nucleus(self):
+        from object_layout import join_stacks
+        def fragments(x):
+            return [[Glyph(c,x0,y,s,f,pdf.Rect(x0,y-s,x0+5,y+1))]
+                    for c,x0,y,s,f in [('E',40,75,10,'Math'),('*',x,65,7,'Arrow')]]
+        self.assertEqual(len(join_stacks(fragments(40),10)),1)
+        self.assertEqual(len(join_stacks(fragments(48),10)),2)
+
+    def test_reversed_equation_fragments(self):
+        from object_layout import ordered_fragments
+        rows = [[Glyph(ch,x,30,10,'Symbol',pdf.Rect(x,21,x+4,31))]
+                for x,ch in [(35,')'),(25,'('),(30,'y'),(20,'\uf03d'),(15,'x')]]
+        joined, = ordered_fragments(rows,10)
+        self.assertEqual(''.join(g.text for g in joined),'x\uf03d(y)')
+        self.assertEqual(len(list(ordered_fragments(rows[:3],10))),3)
+
+    def test_missing_math_mapping_and_wrapped_bracket(self):
+        self.assertEqual(sample('let 푁 vary',{4:(10,40,'NewTXMI')}).source,'let {M1} vary')
+        self.assertEqual(sample('the ⟨...⟩ here').source,'the {M1} here')
+        self.assertEqual(sample('Garc´ıa').source,'García')
+        self.assertIn(' [Fig.',sample('spin x [Fig. 3b,').source)
+
+    def test_render_latin_fallback(self):
+        from object_typeset import render
+        with pdf.open() as d:
+            p = d.new_page()
+            r = sample('author')
+            r.translated = 'Mužić'
+            face = SimpleNamespace(name='Symbol',buffer=None,font=pdf.Font('symb'))
+            plan(r,face.font)
+            self.assertFalse(r.error)
+            render(p,[r],None,{False:face})
+            self.assertIn(r.translated,p.get_text())
+
+    def test_denominator_clearance_stops_at_next_block(self):
+        from object_typeset import clear_overhangs
+        with pdf.open() as d:
+            p = d.new_page()
+            p.draw_rect((40,60,55,81),color=None,fill=(0,0,0))
+            r = Region('plain text',pdf.Rect(30,80,140,92),size=10)
+            r.placements = [('正文',(30,89),1)]
+            other = Region('plain text',pdf.Rect(30,93,140,110),size=10)
+            zones = [pdf.Rect(30,50,120,81)]
+            clear_overhangs(p,[r],[r,other],zones)
+            self.assertFalse(r.reflow)
+            clear_overhangs(p,[r],[r],zones)
+            self.assertGreater(r.box.y0,82)
+            self.assertAlmostEqual(r.box.y0+9,r.placements[0][1][1])
+
+    def test_legacy_web_annotation_requires_uri_action(self):
+        from object_links import web_address
+        doc = Mock()
+        link = dict(kind=pdf.LINK_LAUNCH, xref=4)
+        doc.xref_get_key.side_effect = [('name','/URI'),('string','dx.doi.org/10.1000/example')]
+        self.assertEqual(web_address(doc,link),'https://dx.doi.org/10.1000/example')
+        doc.xref_get_key.side_effect = [('name','/Launch')]
+        self.assertIsNone(web_address(doc,link))
+        doc.xref_get_key.side_effect = [('name','/URI'),('string','file:///tmp/input')]
+        self.assertIsNone(web_address(doc,link))
+
+    def test_remap_only_unique_number(self):
+        from object_links import remap
+        with pdf.open() as d:
+            d.new_page()
+            d.new_page()
+            src, dst = d[0], d[1]
+            src.insert_text((25,70),'7,')
+            dst.insert_text((40,50),'Fig. 7')
+            box = src.search_for('7,')[0]
+            r = Region('plain text',pdf.Rect(20,30,230,90))
+            self.assertEqual(remap(box,[r],src,dst),dst.search_for('7')[0])
+            dst.insert_text((40,75),'Fig. 7')
+            self.assertIsNone(remap(box,[r],src,dst))
+
+    def test_nested_form_at_offset(self):
+        with pdf.open() as src, pdf.open() as small, pdf.open() as atlas:
+            small.new_page(width=85,height=24).insert_text((2,16),'Long text')
+            p = src.new_page(width=400,height=500)
+            p.show_pdf_page(pdf.Rect(210,110,295,134),small,0)
+            p.show_pdf_page(pdf.Rect(210,230,295,254),small,0)
+            rs,_ = analyze(p,[('plain text',1,(200,106,306,144))])
+            self.assertEqual(len(rs),1)
+            rs[0].translated = '译文'
+            fonts = {False:SimpleNamespace(name='china-s',buffer=None,font=pdf.Font('china-s'))}
+            with compose(src,{0:rs},atlas,fonts,{0:[]},lambda *a:None) as out:
+                self.assertIn('译文',out[0].get_text())
+                self.assertEqual(out[0].get_text().count('Long text'),1)
+                self.assertGreater(out[0].search_for('Long text')[0].y0,200)
