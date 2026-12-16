@@ -18,6 +18,21 @@ class Outlines:
         self.frame = page.rect
         self.paths = dict(re.findall(r'<path id="(font_\w+)" d="([^"]+)"/?>', svg))
         self.glyphs = {}
+        # The text device can expose one painted glyph as several Unicode
+        # characters. Only a traced no-paint continuation may share its path.
+        self.clusters = {}
+        for span in page.get_texttrace():
+            key = None
+            for code,gid,(x,y),_ in span['chars']:
+                if not 0 <= code <= 0x10ffff:
+                    key = None
+                    continue
+                pos = (round(x,2), round(y,2), span['font'])
+                if gid >= 0:
+                    key = pos
+                    first = chr(code)
+                elif gid == -1 and key == pos:
+                    self.clusters[key] = self.clusters.get(key,first)+chr(code)
         for char, ref, transform, fill in re.findall(
                 r'<use data-text="([^"]*)" [^>]*?href="#(font_\w+)" transform="matrix\(([^)]+)\)"([^>]*)/>', svg):
             matrix = [float(x) for x in transform.split(',')]
@@ -32,7 +47,19 @@ class Outlines:
 
     def extract(self, obj, atlas):
         parts = []
-        for glyph in obj.glyphs:
+        skip = 0
+        for j,glyph in enumerate(obj.glyphs):
+            if skip:
+                skip -= 1
+                continue
+            cluster = self.clusters.get((round(glyph.x,2),round(glyph.y,2),glyph.font))
+            if cluster:
+                group = obj.glyphs[j:j+len(cluster)]
+                if (''.join(g.text for g in group) == cluster and
+                        all(g.font == glyph.font and g.rect.width < .01 and
+                            abs(g.x-glyph.rect.x1) < .04 and abs(g.y-glyph.y) < .04
+                            for g in group[1:])):
+                    skip = len(cluster)-1
             choices = self.glyphs.get((round(glyph.x, 2), round(glyph.y, 2)), [])
             if not choices:
                 choices = [value for (x,y), group in self.glyphs.items()

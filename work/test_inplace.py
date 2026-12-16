@@ -13,6 +13,60 @@ from object_typeset import check_erasure, origins, same_ink
 
 
 class PageReading(unittest.TestCase):
+    def test_stationary_inline_limit_below_its_box(self):
+        from object_typeset import clear_overhangs
+        with pdf.open() as doc:
+            page = doc.new_page()
+            page.draw_rect((60,65,64,82),color=None,fill=(0,0,0))
+            limit = Glyph('0',60,82,6,'Times',pdf.Rect(60,77,64,83))
+            prev = Region('plain text',pdf.Rect(40,62,90,74),[[limit]],size=10,error='fixed')
+            r = Region('plain text',pdf.Rect(40,80,240,95),size=10)
+            r.placements = [('正文',(40,89),1)]
+            clear_overhangs(page,[r],[prev,r],[])
+            self.assertGreater(r.box.y0,83)
+            self.assertEqual(r.placements[0][1][1],r.box.y0+9)
+            self.assertEqual(prev.box.y1,74)
+
+    def test_cluster_continuation_must_be_traced(self):
+        from object_vectors import Outlines
+        page = Mock()
+        page.rect = pdf.Rect(0,0,200,200)
+        page.get_svg_image.return_value = (
+            '<path id="font_1_1" d="M0 0L1 0L1 1Z"/>'
+            '<use data-text="f" href="#font_1_1" transform="matrix(4,0,0,4,50,50)"/>')
+        pair = [(102,4,(50,50),()),(102,-1,(50,50),())]
+        page.get_texttrace.return_value = [dict(font='Times',chars=pair)]
+        first = Glyph('f',50,50,8,'Times',pdf.Rect(50,44,54,51))
+        tail = Glyph('f',54,50,8,'Times',pdf.Rect(54,44,54,51))
+        obj = Vector('math',[first,tail],50)
+        with pdf.open() as atlas:
+            Outlines(page).extract(obj,atlas)
+            self.assertEqual(len(atlas),1)
+            self.assertEqual(len(atlas[0].get_drawings()),1)
+            pair.pop()
+            with self.assertRaises(ValueError):
+                Outlines(page).extract(obj,atlas)
+
+    def test_cross_column_word_preserves_order_and_placeholders(self):
+        from object_translate import translate_breaks
+        with pdf.open() as doc:
+            doc.new_page()
+            a = Region('plain text',pdf.Rect(50,655,280,740),size=10,
+                       source='Reaction {M1} is col-',translated='反应 {M1} 是集体',objects=[object()])
+            b = Region('plain text',pdf.Rect(300,50,530,145),size=10,
+                       source='lective in {M1}.',translated='在 {M1} 中。',objects=[object()])
+            translator = Mock()
+            translator.llm_translate.return_value = '反应 {M2} 在 | {M1} 中是集体的。'
+            translate_breaks({0:[b,a]},doc,translator)
+            self.assertEqual(b.translated,'在 {M1} 中。')
+            translator.llm_translate.return_value = '反应 {M1} 在 | {M2} 中是集体的。'
+            translate_breaks({0:[b,a]},doc,translator)
+            self.assertEqual(b.translated,'{M1} 中是集体的。')
+            translator.reset_mock()
+            a.source='Entire sentence.'
+            translate_breaks({0:[b,a]},doc,translator)
+            translator.llm_translate.assert_not_called()
+
     def gap_page(self, count=2, font='helv', protect=False, first=None):
         text = 'The result follows immediately from our earlier argument.'
         with pdf.open() as doc:

@@ -162,10 +162,25 @@ def erase(page, regions, *, descend_forms=False):
     return remove(page, regions, descend_forms=descend_forms)
 
 
-def clear_overhangs(page, ready, regions, zones):
+def clear_overhangs(page, ready, regions, zones, fonts=None):
     """Measure surviving ink after erasure. A detector box can include
     whitespace or clip the bottom of a denominator. Move the translation
     only when the space below it is unoccupied."""
+    # A stationary formula inside a rejected paragraph is absent from the
+    # display zones. Its limits can extend beyond the detected paragraph.
+    # Use native extents only to select neighbours, then measure real ink.
+    replaced = {id(r) for r in ready}
+    stationary = []
+    for other in regions:
+        if id(other) in replaced:
+            continue
+        area = pdf.Rect(other.box)
+        for line in other.rows:
+            for g in line:
+                if g.text.strip():
+                    area |= g.rect
+        if area.y1 > other.box.y1:
+            stationary.append((other.box,area))
     for r in ready:
         box, size = r.box, r.size
         shift = 0
@@ -180,12 +195,31 @@ def clear_overhangs(page, ready, regions, zones):
             ys = np.nonzero(pixels < 170)[0]
             if ys.size:
                 shift = max(shift, (pix.y+int(ys.max())+1)/4 + .13*size - box.y0)
+        for parent, ink in stationary:
+            if (parent.y1 > box.y0+.35*size or ink.y1 < box.y0-.18*size
+                    or ink.y1 > box.y0+size or min(ink.x1,box.x1) <= max(ink.x0,box.x0)):
+                continue
+            band = pdf.Rect(max(ink.x0,box.x0),box.y0-size,
+                            min(ink.x1,box.x1),min(ink.y1+.12*size,box.y0+size))
+            pix = page.get_pixmap(clip=band, matrix=pdf.Matrix(4,4),
+                                  colorspace=pdf.csGRAY, annots=False)
+            ys = np.flatnonzero(np.frombuffer(pix.samples,np.uint8)<170)
+            if ys.size:
+                bottom = (pix.y+int(ys[-1])//pix.width+1)/4
+                shift = max(shift,bottom+.16*size-box.y0)
         if not shift:
             continue
         extra = pdf.Rect(box.x0, box.y1, box.x1, box.y1+shift+.12*size)
         if (extra not in page.rect or any(extra.intersects(z) for z in zones)
                 or any(extra.intersects(other.box) for other in regions if other is not r)
                 or np.any(gray(page, extra) < 230)):
+            # A neighbour blocks moving the entire box. Refit inside the
+            # remaining space, without disturbing other paragraphs.
+            if fonts and shift < box.height:
+                from dataclasses import replace
+                trial = replace(r,box=box+(0,shift,0,0),placements=[])
+                if plan(trial,fonts[r.kind=='title'].font):
+                    r.box,r.placements,r.reflow = trial.box,trial.placements,True
             continue
         delta = (0, shift, 0, shift)
         r.box = box + delta

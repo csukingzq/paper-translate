@@ -9,7 +9,7 @@ import pages
 from object_layout import MARK, Vector, analyze, finish_rows, native_rows, row_records
 from document_structure import preflight
 from object_links import restore_links
-from object_translate import translate, prose_chars, join_page_breaks, translate_columns
+from object_translate import translate, prose_chars, join_page_breaks, translate_columns, translate_breaks
 from object_typeset import (Typeface, check_erasure, check_vectors, erase, origins, plan,
                             render, changed_zones, share_space, clear_overhangs)
 from object_vectors import Outlines, isolate, bitmap
@@ -214,7 +214,7 @@ def isolate_conflicts(original, before, ready, regions, atlas, fonts, zones, des
                     if not retry_stream(original,scratch,0,group,before):
                         return False
                     page = scratch[0]
-                clear_overhangs(page,group,regions,zones)
+                clear_overhangs(page,group,regions,zones,fonts)
                 render(page,group,atlas,fonts)
                 return not (any(check_vectors(page,group,atlas)) or changed_zones(original,page,zones))
         except (RuntimeError,ValueError,pdf.FileDataError):
@@ -313,7 +313,7 @@ def compose(source, plans, atlas, fonts, zones, update, audits=None):
                 for r in failed:
                     r.error = '未定位到原矢量线' if missed else '替换文字影响其他字形'
             else:
-                clear_overhangs(page, ready, regions, zones[n])
+                clear_overhangs(page, ready, regions, zones[n], fonts)
                 render(page, ready, atlas, fonts)
                 failed_vectors = list(check_vectors(page, ready, atlas))
                 for r, obj in failed_vectors:
@@ -408,6 +408,7 @@ def run(config, host, mode, emit):
         join_page_breaks(plans,source)
         translate([r for rs in plans.values() for r in rs], config.translator, host['pool_max_workers'],
                   lambda i,n: update('翻译正文和图注',i,n,20,55))
+        translate_breaks(plans,source,config.translator)
         translate_columns(plans,config.translator)
         fonts = {bold:Typeface(bold, ''.join(r.translated for rs in plans.values() for r in rs
                                               if (r.kind == 'title') == bold)) for bold in (True, False)}
