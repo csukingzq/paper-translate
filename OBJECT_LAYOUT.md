@@ -1,4 +1,6 @@
-# Native formula protection, 0.3.0
+# Native formula protection, 0.3.1
+
+When a prose box ends early, contiguous unassigned lines can form a new paragraph if their font, size, spacing and column edges agree with the preceding body text. Protected zones remain excluded. The recovered regions go through the same translation, placement and erasure checks as other prose.
 
 Build with a clean CPython 3.12 interpreter using `python -I tools/build.py`. The engine pins PyMuPDF 1.28.2 because the paint callbacks depend on its low-level API. Desktop exports save only the selected PDFs beside their source. Diagnostic reports are available through the engine when `besideSource` is disabled.
 
@@ -92,7 +94,7 @@ URI across two unrelated regions is not reassembled.
 
 Use `python -I tools/build.py --local` on macOS to build the separately identified test app.
 On first use it reads connection settings from the installed profile. It stores its own
-preferences in Application Support/Paper Translate 0.3.0.
+preferences in Application Support/Paper Translate 0.3.1.
 
 After fitting the paragraph, the engine tries adjacent free space. For rejected prose,
 `inplace.py` tries editing only baseline words between frozen formula anchors.

@@ -9,7 +9,7 @@ import pages
 from object_layout import MARK, Vector, analyze, finish_rows, native_rows, row_records
 from document_structure import preflight
 from object_links import restore_links
-from object_translate import translate, prose_chars
+from object_translate import translate, prose_chars, join_page_breaks, translate_columns
 from object_typeset import (Typeface, check_erasure, check_vectors, erase, origins, plan,
                             render, changed_zones, share_space, clear_overhangs)
 from object_vectors import Outlines, isolate, bitmap
@@ -405,8 +405,10 @@ def run(config, host, mode, emit):
         plans, zones = extract(source, indices, StructuredLayoutModel(config.doc_layout_model), atlas, update, vision, audits)
         audits.sort(key=lambda a: a['page'])
         plans = {n:plans[n] for n in indices}
+        join_page_breaks(plans,source)
         translate([r for rs in plans.values() for r in rs], config.translator, host['pool_max_workers'],
                   lambda i,n: update('翻译正文和图注',i,n,20,55))
+        translate_columns(plans,config.translator)
         fonts = {bold:Typeface(bold, ''.join(r.translated for rs in plans.values() for r in rs
                                               if (r.kind == 'title') == bold)) for bold in (True, False)}
         with compose(source, plans, atlas, fonts, zones, update, audits) as mono:

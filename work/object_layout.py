@@ -741,6 +741,116 @@ def finish_rows(audit, regions):
     audit['rowCounts'] = dict(Counter(r['role'] for r in records))
 
 
+def edge_prose(rows, regions, height):
+    """A page margin is a hint. Keep line wraps in confirmed body boxes."""
+    boxes = [r.box for r in regions if r.kind == 'plain text'
+             and (r.box.y1 > .94*height or r.box.y0 < .05*height)]
+    if not boxes:
+        return set()
+    hits = {}
+    for i, (row, horizontal) in enumerate(rows):
+        if not horizontal:
+            continue
+        visible = [g for g in row if g.text.strip()]
+        mid = (visible[0].x + visible[-1].rect.x1)/2
+        if not any(b.x0 <= mid <= b.x1 and b.y0-5 <= visible[0].y <= b.y1+5
+                   for b in boxes):
+            continue
+        text = ''.join(g.text for g in row)
+        if (len(WORD.findall(text)) < 4 or
+                re.search(r'©|https?://|www[.]|doi:|@|copyright|published by',text,re.I)):
+            continue
+        letters = [g for g in visible if g.text.isascii() and g.text.isalpha()]
+        if len(letters) < 14:
+            continue
+        size = median(g.size for g in letters)
+        face = Counter(g.font for g in letters).most_common(1)[0][0]
+        y = median(g.y for g in letters)
+        for j,box in enumerate(boxes):
+            if (pdf.Point(mid,y-.32*size) in box and box.width > 15*size
+                    and visible[0].x >= box.x0-size and visible[-1].rect.x1 <= box.x1+size):
+                hits.setdefault((j,face),[]).append((i,y,size,visible[0].x))
+    approved = set()
+    for group in hits.values():
+        for a,b in zip(group,group[1:]):
+            if (abs(a[2]-b[2]) < .08*a[2] and .95*a[2] < b[1]-a[1] < 1.7*a[2]
+                    and abs(a[3]-b[3]) < 2*a[2]):
+                approved.update((a[0],b[0]))
+    return approved
+
+
+def missing_paragraphs(rows, records, regions, protected):
+    """Recover a multi-line gap only when adjacent body text establishes
+    its column, typeface, scale and line spacing. Nothing from a protected
+    zone, bibliography, heading, isolated fragment or list can enter it.
+    """
+    owners = {g.row_id: r for r in regions if r.kind == 'plain text'
+              for line in r.rows for g in line[:1]}
+    def metrics(line):
+        letters = [g for g in line if g.text.isascii() and g.text.isalpha()
+                   and not MATH.search(g.font)]
+        if len(letters) < 12:
+            return None
+        face = Counter(g.font for g in letters).most_common(1)[0][0]
+        size = median(g.size for g in letters)
+        if not size:
+            return None
+        return face, size, row_baseline(line,size)
+
+    for i,(row,horizontal) in enumerate(rows):
+        if not horizontal or records[i]['role']!='unassigned':
+            continue
+        text = ''.join(g.text for g in row).strip()
+        if (not re.match('[A-Za-z]',text) or
+                re.match(r'(?:fig(?:ure)?|table|algorithm|listing|scheme)\b',text,re.I)
+                or len(WORD.findall(text))<6):
+            continue
+        current = metrics(row)
+        if current is None:
+            continue
+        face,size,y = current
+        prev = owners.get(i-1)
+        if prev is None:
+            continue
+        # A fraction at the end of the preceding paragraph can be split
+        # into many native runs. Use full-width prose lines as evidence.
+        samples = []
+        for line in prev.rows:
+            info = metrics(line)
+            if (info and info[0]==face and abs(info[1]-size)<.08*size and
+                    line[-1].rect.x1-line[0].x>12*size):
+                samples.append((line[0].x,line[-1].rect.x1,info[2]))
+        if len(samples)<2:
+            continue
+        left=min(x for x,_,_ in samples)
+        right=max(x for _,x,_ in samples)
+        pitches=[b[2]-a[2] for a,b in zip(samples,samples[1:])
+                 if size < b[2]-a[2] < 1.65*size]
+        if not pitches or not .95*size<y-samples[-1][2]<2.35*size:
+            continue
+        if not (left-.3*size<=row[0].x<=left+2*size and
+                abs(row[-1].rect.x1-right)<.65*size):
+            continue
+        group=[row]
+        pitch=median(pitches)
+        for j in range(i+1,len(rows)):
+            line,h=rows[j]
+            if not h or records[j]['role']!='unassigned':
+                break
+            info=metrics(line)
+            if (not info or info[0]!=face or abs(info[1]-size)>.08*size or
+                    abs(info[2]-y-pitch)>.18*size or abs(line[0].x-left)>.4*size
+                    or line[-1].rect.x1>right+.5*size or line[0].text=='•'):
+                break
+            group.append(line)
+            y=info[2]
+        if len(group)<2:
+            continue
+        area=bounds(g.rect for line in group for g in line if g.text.strip())
+        if not any(area.intersects(z) for z in protected):
+            yield Region('plain text',area,group)
+
+
 def analyze(page, boxes, bibliography=False, *, urls=False, audit=None, review=None):
     """Assign each native row at most once. Protected zones win collisions."""
     regions = [Region(kind, pdf.Rect(box)) for kind, _, box in boxes]
@@ -748,6 +858,7 @@ def analyze(page, boxes, bibliography=False, *, urls=False, audit=None, review=N
     rows = list(native_rows(page))
     records = list(row_records(rows))
     body_fonts = prose_fonts(rows)
+    edge_rows = edge_prose(rows, regions, page.rect.height)
     # A theorem may set its entire prose in italics. Infer this from
     # recurring long words without relaxing single-letter math protection.
     italic=Counter()
@@ -783,7 +894,7 @@ def analyze(page, boxes, bibliography=False, *, urls=False, audit=None, review=N
         if i in excluded:
             record['role'] = 'bibliography'
             continue
-        if center.y < page.rect.height*.05 or center.y > page.rect.height*.94:
+        if i not in edge_rows and (center.y < page.rect.height*.05 or center.y > page.rect.height*.94):
             record['role'] = 'margin'
             continue
         zone = next((r.kind for r in regions if r.kind not in PROSE and center in r.box), None)
@@ -823,6 +934,11 @@ def analyze(page, boxes, bibliography=False, *, urls=False, audit=None, review=N
                 ''.join(c.text for c in row)):
             continue
         r.rows.append(row)
+    if audit is not None and not page.rotation:
+        recovered=list(missing_paragraphs(rows,records,regions,protected))
+        regions.extend(recovered)
+        if recovered:
+            audit['recoveredParagraphs'] = len(recovered)
     # Recover list items missed between aligned neighbours. A bullet,
     # multiple aligned peers and ordinary horizontal prose must agree.
     # Protected blocks and the bibliography have already claimed their rows.

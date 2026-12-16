@@ -6,12 +6,12 @@ private let accent = Color(red: 0.04, green: 0.51, blue: 0.46)
 private typealias LocalState<Value> = SwiftUI.State<Value>
 private typealias JSON = [String: Any]
 private let resources = Bundle.main.resourceURL!
-private let preview = Bundle.main.bundleIdentifier == "com.csukingzq.papertranslate.preview030"
+private let preview = Bundle.main.bundleIdentifier == "com.csukingzq.papertranslate.preview031"
 private let customHome = ProcessInfo.processInfo.environment["PAPER_TRANSLATE_HOME"]
 private let profile = customHome
     .map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Application Support")
-    .appendingPathComponent(preview ? "Paper Translate 0.3.0" : "Paper Translate")
+    .appendingPathComponent(preview ? "Paper Translate 0.3.1" : "Paper Translate")
 
 private struct Preferences {
     var address = "https://api.deepseek.com/v1"
@@ -499,7 +499,7 @@ private final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
                         styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
         window.isReleasedWhenClosed=false
         window.delegate=self
-        window.title = preview ? "Paper Translate 0.3.0" : "Paper Translate"
+        window.title = preview ? "Paper Translate 0.3.1" : "Paper Translate"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent=true
         window.backgroundColor = .controlBackgroundColor

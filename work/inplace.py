@@ -57,6 +57,21 @@ def inline_captions(page, boxes):
     """
     words = None
     for kind,score,coords in boxes:
+        if kind == 'abandon':
+            # Resolve contradictory labels on the same line. A lowercase
+            # clause immediately introducing a display is prose, even if
+            # it happens to be the first line on a page.
+            b = pdf.Rect(coords)
+            if (b.y0 > .07*page.rect.height and b.y1 < .92*page.rect.height
+                    and any(k=='plain text' and pdf.Rect(c)==b for k,_,c in boxes)
+                    and any(k=='isolate_formula' and 0 <= pdf.Rect(c).y0-b.y1 < b.height
+                            and pdf.Rect(c).x0 < b.x1 and pdf.Rect(c).x1 > b.x0
+                            for k,_,c in boxes)):
+                line = page.get_text(clip=b+(-1,-1,1,1)).strip()
+                if (re.fullmatch(r'[A-Za-z ,;:.-]+',line)
+                        and len(re.findall(r'\b[a-z]{2,}\b',line)) >= 3
+                        and re.search(r'\b(?:we|one|this|it|thus|hence|then|therefore)\b',line,re.I)):
+                    continue
         if kind == 'formula_caption':
             b = pdf.Rect(coords)
             if words is None:

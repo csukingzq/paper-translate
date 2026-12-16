@@ -8,10 +8,88 @@ import numpy as np
 from object_layout import (Glyph, Region, Vector, analyze, anchor, mark_wrapped_citations,
                            native_rows, tokenize)
 from object_stream import erase_complete_runs
+from object_translate import join_page_breaks, translate_columns
 from object_typeset import check_erasure, origins, same_ink
 
 
 class PageReading(unittest.TestCase):
+    def gap_page(self, count=2, font='helv', protect=False, first=None):
+        text = 'The result follows immediately from our earlier argument.'
+        with pdf.open() as doc:
+            page = doc.new_page()
+            for j in range(2+count):
+                page.insert_text((50,100+12*j), first if j==2 and first else text,
+                                 fontsize=10, fontname='helv' if j<2 else font)
+            boxes = [('plain text',1,(45,87,340,115))]
+            if protect:
+                boxes.append(('isolate_formula',1,(45,117,340,144)))
+            audit = {}
+            regions,_ = analyze(page, boxes, audit=audit)
+            return regions, audit.get('recoveredParagraphs',0)
+
+    def test_page_edge_keeps_prose_but_not_footer(self):
+        with pdf.open() as doc:
+            page = doc.new_page(width=360,height=500)
+            for y in [468,480]:
+                page.insert_text((45,y),'Here we give our results for the new analysis.',fontsize=10)
+            page.insert_text((165,496),'45',fontsize=10)
+            audit = {}
+            regions,_ = analyze(page,[('plain text',1,(42,456,301,499))],audit=audit)
+            self.assertEqual(len(regions[0].rows),2)
+            self.assertEqual(audit['lines'][-1]['role'],'margin')
+            self.assertFalse(analyze(page,[('abandon',1,(42,456,301,499))])[0])
+
+    def test_join_attested_word_across_page_break(self):
+        with pdf.open() as doc:
+            doc.new_page()
+            doc.new_page()
+            a = Region('plain text',pdf.Rect(45,713,554,743))
+            b = Region('plain text',pdf.Rect(45,60,554,150))
+            a.source = 'We measured the {M1} micro-'
+            b.source = 'scope. The next sample is {M1}.'
+            join_page_breaks({0:[a],1:[b]},doc)
+            self.assertTrue(a.source.endswith('-'))
+            b.source = 'scope. The microscope is {M1}.'
+            join_page_breaks({0:[a],1:[b]},doc)
+            self.assertEqual(a.source,'We measured the {M1} microscope.')
+            self.assertEqual(b.source,'The microscope is {M1}.')
+
+    def test_ambiguous_intro_requires_adjacent_display(self):
+        with pdf.open() as doc:
+            page = doc.new_page()
+            page.insert_text((45,95),'By substitution we then obtain')
+            boxes = [(k,1,(40,80,230,100)) for k in ['plain text','abandon']]
+            self.assertEqual(list(inline_captions(page,boxes)),boxes)
+            boxes.append(('isolate_formula',1,(60,106,450,140)))
+            self.assertEqual(list(inline_captions(page,boxes)),boxes[::2])
+
+    def test_column_retranslation_keeps_math_on_its_side(self):
+        a = Region('plain text',pdf.Rect(45,730,290,760),[[],[]],size=10,
+                   source='We measured the sample at',translated='我们在下列条件下测量')
+        b = Region('plain text',pdf.Rect(310,710,555,722),[[]],size=10,
+                   source='{M1} K.',objects=[object()],translated='{M1} K 时。')
+        translator = Mock()
+        translator.llm_translate.return_value = '我们测量了{M1} | 条件下的样本。'
+        translate_columns({0:[a,b]},translator)
+        self.assertEqual(a.translated,'我们在下列条件下测量')
+        translator.llm_translate.return_value = '我们测量了样本， | 温度为{M1} K。'
+        translate_columns({0:[a,b]},translator)
+        self.assertEqual((a.translated,b.translated),('我们测量了样本，','温度为{M1} K。'))
+
+    def test_same_column_body_gap(self):
+        regions,count = self.gap_page()
+        self.assertEqual(count,1)
+        self.assertEqual([[line[0].row_id for line in r.rows] for r in regions],
+                         [[0,1],[2,3]])
+
+    def test_no_gap_recovery_from_single_line_or_other_face(self):
+        self.assertEqual(self.gap_page(count=1)[1],0)
+        self.assertEqual(self.gap_page(font='heit')[1],0)
+
+    def test_gap_recovery_respects_protected_regions_and_labels(self):
+        self.assertEqual(self.gap_page(protect=True)[1],0)
+        self.assertEqual(self.gap_page(first='Fig. result follows immediately from our earlier argument.')[1],0)
+
     def test_page_numbers_in_separate_form_survive(self):
         with pdf.open() as src, pdf.open() as footer:
             foot = footer.new_page(width=100, height=25)

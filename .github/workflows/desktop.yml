@@ -1,18 +1,21 @@
 name: Desktop
 on:
   push:
-    tags: ['v0.3.0']
+    tags: ['v0.3.1']
     branches: [main]
-    paths: ['release-notes/v0.3.0.md']
+    paths: ['release-notes/v0.3.1.md']
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15]
+        os: [windows-latest, macos-26]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -37,9 +40,29 @@ jobs:
         run: |
           PY="$(uv python find --managed-python 3.12.13)"
           "$PY" tools/verify_engines.py
-  release:
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+  # The previous workflow had no concurrency group. Do not let a delayed
+  # build publish an older download as latest after this release.
+  superseded:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Stop any unfinished Desktop release for the previous commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          prior=$(gh run list --workflow desktop.yml --branch main --event push --commit "$BEFORE" --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId')
+          for run in $prior; do
+            gh run cancel "$run" || test "$(gh run view "$run" --json status --jq .status)" = completed
+          done
+  release:
+    if: always() && needs.build.result == 'success' && (startsWith(github.ref, 'refs/tags/v') || needs.superseded.result == 'success')
+    needs: [build, superseded]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -58,7 +81,7 @@ jobs:
           tag="$GITHUB_REF_NAME"
           target=(--verify-tag)
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            tag=v0.3.0
+            tag=v0.3.1
             target=(--target "$GITHUB_SHA")
             if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
               echo "Tag $tag already exists; refusing to publish over it."
