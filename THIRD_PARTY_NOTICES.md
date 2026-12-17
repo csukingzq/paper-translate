@@ -64,3 +64,12 @@ ReportLab 5.1.0 (BSD), ZiaMath 0.13 and ZiaFont 0.11 (MIT), using FontTools
 4.68.0 (MIT). These retain formula glyphs as embedded text and preserve inline
 reading order. Installed dependency sources are not modified. Font licenses
 remain with the fonts bundled by those dependencies.
+
+## Windows desktop
+
+- .NET runtime and Windows SDK projections, Microsoft and contributors
+  (https://github.com/dotnet/runtime and https://github.com/microsoft/CsWinRT).
+- Windows App SDK and WinUI, Microsoft and contributors
+  (https://github.com/microsoft/WindowsAppSDK and https://github.com/microsoft/microsoft-ui-xaml).
+- The native desktop builds include redistributable components in the ui folder.
+  Corresponding desktop sources are at https://github.com/csukingzq/paper-translate.

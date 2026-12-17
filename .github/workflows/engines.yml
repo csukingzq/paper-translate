@@ -1,0 +1,23 @@
+name: Windows engines
+on:
+  push:
+    branches: [verify/v0.4.0]
+    paths: ['.github/workflows/engines.yml','work/**','requirements*.txt','runtime.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  engines:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+      - name: Prepare both engines and run their tests
+        env:
+          PYTHONUTF8: "1"
+          PAPER_TRANSLATE_CI: "1"
+        run: |
+          uv python install 3.12.13
+          $py = uv python find --managed-python 3.12.13
+          & $py tools/verify_engines.py
