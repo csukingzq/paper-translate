@@ -89,10 +89,12 @@ public:
     IFACEMETHODIMP EnumSubCommands(IEnumExplorerCommand** items) override { *items=nullptr;return E_NOTIMPL; }
 };
 CoCreatableClass(TranslateCommand);
-extern "C" __declspec(dllexport) HRESULT WINAPI DllGetClassObject(REFCLSID id,REFIID iid,void** result) {
+#pragma comment(linker, "/export:DllGetClassObject")
+#pragma comment(linker, "/export:DllCanUnloadNow")
+STDAPI DllGetClassObject(REFCLSID id,REFIID iid,void** result) {
     return Module<InProc>::GetModule().GetClassObject(id,iid,result);
 }
-extern "C" __declspec(dllexport) HRESULT WINAPI DllCanUnloadNow() {
+STDAPI DllCanUnloadNow() {
     return Module<InProc>::GetModule().Terminate()?S_OK:S_FALSE;
 }
 #endif

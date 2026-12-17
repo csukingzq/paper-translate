@@ -37,7 +37,9 @@ with tempfile.TemporaryDirectory() as scratch:
     if WIN:
         sys.path.insert(0,str(ROOT/"tools"))
         from windows import frontend, extension
-        extension(folder)
+        from concurrent.futures import ThreadPoolExecutor
+        pool = ThreadPoolExecutor(1)
+        shell = pool.submit(extension,folder)
         launcher = frontend(folder)
     else:
         launcher = folder / "Contents/MacOS/PaperTranslate"
@@ -85,6 +87,8 @@ with tempfile.TemporaryDirectory() as scratch:
     env = dict(os.environ, PAPER_TRANSLATE_HOME=str(Path(scratch) / "test-profile"))
     subprocess.run([str(launcher), "--smoke-test"], check=True, timeout=75, env=env)
     if WIN:
+        shell.result()
+        pool.shutdown()
         shutil.make_archive(str(dist/"Paper-Translate-Windows-x64"),"zip",scratch,folder.name)
     else:
         resources = folder / "Contents/Resources"
