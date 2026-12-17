@@ -13,8 +13,13 @@ def frontend(folder):
     icon = WIN / "Paper.ico"
     image = (WIN / "Mark.png").read_bytes()
     icon.write_bytes(struct.pack("<HHHBBBBHHII",0,1,1,128,128,0,0,1,32,len(image),22)+image)
-    subprocess.run(["dotnet","publish",str(WIN/"PaperTranslate.csproj"),"-c","Release","-r","win-x64",
-                    "--self-contained","true","-o",str(folder/"ui")], check=True)
+    subprocess.run(["dotnet","build",str(WIN/"PaperTranslate.csproj"),"-c","Release",
+                    "-p:Platform=x64","-r","win-x64","--self-contained","true"], check=True)
+    build = next((WIN/"bin/x64/Release").glob("*/win-x64/PaperTranslate.exe")).parent
+    shutil.copytree(build,folder/"ui",ignore=shutil.ignore_patterns("*.pdb"))
+    for f in (folder/"ui").rglob("*"):
+        if f.suffix in (".pri",".xbf") and f.name.lower() in ("mainwindow.xbf","app.xbf","resources.pri","papertranslate.pri"):
+            print(f.relative_to(folder))
     shutil.copyfile(icon,folder/"ui/Paper.ico")
     launcher = folder / "Paper Translate.exe"
     csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"

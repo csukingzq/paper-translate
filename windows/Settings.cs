@@ -18,18 +18,28 @@ public sealed partial class MainWindow
         var address=new TextBox { Header="接口地址", Text=(string?)config["base_url"] ?? "https://api.deepseek.com/v1" };
         var model=new TextBox { Header="模型名称", Text=(string?)config["model"] ?? "" };
         var secret=new PasswordBox { Header="API 密钥", Password=(string?)config["api_key"] ?? "" };
-        var menu=new ToggleSwitch { Header="PDF 右键翻译", IsOn=Explorer.Enabled, OnContent="开启", OffContent="关闭" };
+        var menu=new CheckBox { Content="在 PDF 右键菜单中显示「翻译 PDF」", IsThreeState=false, IsChecked=Explorer.Enabled };
         var note=new TextBlock { Text=Explorer.Status(), FontSize=12, Opacity=.76, TextWrapping=TextWrapping.Wrap };
         var modern=new Button { Content="启用 Windows 11 一级菜单", Visibility=Explorer.ModernAvailable? Visibility.Visible:Visibility.Collapsed };
         var cache=new Button { Content="文档缓存" };
         var error=new TextBlock { TextWrapping=TextWrapping.Wrap, Visibility=Visibility.Collapsed };
         var panel=new StackPanel { Spacing=12, MinWidth=286, Children={engineChoice,address,model,secret,menu,note,modern,cache,error} };
         var dialog=new ContentDialog { Title="设置", XamlRoot=Surface.XamlRoot, Content=panel,
-            PrimaryButtonText="保存", CloseButtonText="取消", DefaultButton=ContentDialogButton.Primary };
+            PrimaryButtonText="保存", CloseButtonText="关闭", DefaultButton=ContentDialogButton.Primary };
         bool showCache=false;
         cache.Click+=(_,_)=>{ showCache=true; dialog.Hide(); };
-        menu.Toggled+=(_,_)=>{ modern.IsEnabled=menu.IsOn; };
-        modern.IsEnabled=menu.IsOn;
+        // Shell integration is a per-user preference, independent of API validation.
+        menu.Click+=(_,_)=>{
+            try
+            {
+                Explorer.Set(menu.IsChecked==true);
+                note.Text=Explorer.Status();
+            }
+            catch(Exception ex) { note.Text=ex.Message; }
+            menu.IsChecked=Explorer.Enabled;
+            modern.IsEnabled=Explorer.Enabled;
+        };
+        modern.IsEnabled=Explorer.Enabled;
         modern.Click+=async (_,_)=>{
             modern.IsEnabled=false;
             try { note.Text=await Explorer.InstallModern(); }
@@ -46,7 +56,6 @@ public sealed partial class MainWindow
                     ["outputFormat"]=formats[Math.Max(0,Format.SelectedIndex)] };
                 await engine.Send(new(){["operation"]="save",["settings"]=next.DeepClone()});
                 config=next;
-                Explorer.Set(menu.IsOn);
             }
             catch(Exception ex) { args.Cancel=true;error.Visibility=Visibility.Visible;error.Text=ex.Message; }
             finally { deferral.Complete(); }

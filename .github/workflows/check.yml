@@ -41,3 +41,5 @@ jobs:
           name: windows
           path: dist/*.zip
           if-no-files-found: error
+      - name: Verify PDF activation from the archive
+        run: python tools/check_windows.py
