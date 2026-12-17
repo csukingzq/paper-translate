@@ -1,0 +1,25 @@
+name: Windows PDF integration
+on:
+  push:
+    branches: [verify/pdf-integration]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  pdf:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      PYTHONUTF8: "1"
+      PYTHONUNBUFFERED: "1"
+      PAPER_TRANSLATE_CI: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          github-token: ${{ github.token }}
+          run-id: 49956129508
+          path: dist
+      - name: Verify both PDF outputs from the registered command
+        run: python tools/windows_pdf.py
