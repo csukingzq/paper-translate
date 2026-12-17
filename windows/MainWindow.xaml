@@ -1,7 +1,7 @@
 <Window x:Class="PaperTranslate.MainWindow" Title="Paper Translate"
   xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <Grid x:Name="Surface" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+  <Grid x:Name="Surface" Background="{ThemeResource LayerFillColorDefaultBrush}">
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
       <Grid MaxWidth="660" Padding="28,22,28,24" RowSpacing="20">
         <Grid.RowDefinitions>
@@ -26,7 +26,7 @@
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
           <TextBox x:Name="Pages" Header="页码" PlaceholderText="全部" ToolTipService.ToolTip="例如 1,3-5"/>
           <ComboBox x:Name="Format" Grid.Column="1" Header="输出" HorizontalAlignment="Stretch">
-            <x:String>中文译文</x:String><x:String>双语对照</x:String><x:String>两种都要</x:String>
+            <ComboBoxItem Content="中文译文"/><ComboBoxItem Content="双语对照"/><ComboBoxItem Content="两种都要"/>
           </ComboBox>
         </Grid>
         <StackPanel Grid.Row="2" Spacing="8">
@@ -36,7 +36,7 @@
               AutomationProperties.LiveSetting="Polite"/>
         </StackPanel>
         <Grid Grid.Row="3">
-          <Button x:Name="Settings" Click="Configure" Style="{StaticResource SubtleButtonStyle}">
+          <Button x:Name="Settings" Click="Configure" Background="Transparent" BorderThickness="0">
             <StackPanel Orientation="Horizontal" Spacing="7">
               <FontIcon Glyph="&#xE713;" FontSize="16"/><TextBlock Text="设置"/>
             </StackPanel>

@@ -4,7 +4,7 @@
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
     <RootNamespace>PaperTranslate</RootNamespace>
-    <AssemblyName>Paper Translate</AssemblyName>
+    <AssemblyName>PaperTranslate</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Paper.ico</ApplicationIcon>
     <PlatformTarget>x64</PlatformTarget>

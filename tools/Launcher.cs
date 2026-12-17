@@ -11,7 +11,7 @@ class Launcher {
     static int Main(string[] args) {
         string root = AppDomain.CurrentDomain.BaseDirectory;
         try {
-            var info = new ProcessStartInfo(Path.Combine(root,"ui","Paper Translate.exe"));
+            var info = new ProcessStartInfo(Path.Combine(root,"ui","PaperTranslate.exe"));
             info.WorkingDirectory = root;
             info.UseShellExecute = false;
             info.EnvironmentVariables.Remove("PYTHONHOME");

@@ -11,7 +11,7 @@ public partial class App : Application
         UnhandledException += (_, e) =>
         {
             if (Environment.GetCommandLineArgs().Contains("--smoke-test"))
-                File.WriteAllText(Path.Combine(Path.GetTempPath(), "pt-smoke-error.txt"), e.Exception.ToString());
+                File.WriteAllText(Path.Combine(Path.GetTempPath(), "pt-smoke-error.txt"), e.Message+" | "+e.Exception.ToString());
         };
     }
     protected override void OnLaunched(LaunchActivatedEventArgs args)

@@ -21,3 +21,21 @@ def frontend(folder):
     subprocess.run([str(csc),"/nologo","/target:winexe","/r:System.Windows.Forms.dll",
                     "/win32icon:"+str(icon),"/out:"+str(launcher),str(ROOT/"tools/Launcher.cs")],check=True)
     return launcher
+
+
+def extension(folder):
+    import tempfile
+    kits = Path(os.environ["ProgramFiles(x86)"])/"Windows Kits/10/bin"
+    makeappx = sorted(kits.glob("*/x64/makeappx.exe"))[-1]
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        stage = base/"package"
+        stage.mkdir()
+        for name in ("AppxManifest.xml","Mark.png"):
+            shutil.copyfile(WIN/name,stage/name)
+        for flags,name in [(["/LD"],"Translate.dll"),(["/DLAUNCHER"],"Open.exe")]:
+            subprocess.run(["cl.exe","/nologo","/std:c++17","/EHsc","/O2","/MT","/utf-8",
+                            *flags,str(WIN/"Shell.cpp"),"/Fe:"+str(stage/name),"/link",
+                            "/implib:"+str(base/"shell.lib"),"advapi32.lib","shlwapi.lib",
+                            "ole32.lib","runtimeobject.lib","user32.lib"],cwd=base,check=True)
+        subprocess.run([str(makeappx),"pack","/d",str(stage),"/p",str(folder/"Explorer.msix"),"/o"],check=True)

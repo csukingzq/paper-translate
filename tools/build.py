@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as scratch:
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     if WIN:
         sys.path.insert(0,str(ROOT/"tools"))
-        from windows import frontend
+        from windows import frontend, extension
         launcher = frontend(folder)
     else:
         launcher = folder / "Contents/MacOS/PaperTranslate"
@@ -84,6 +84,7 @@ with tempfile.TemporaryDirectory() as scratch:
     env = dict(os.environ, PAPER_TRANSLATE_HOME=str(Path(scratch) / "test-profile"))
     subprocess.run([str(launcher), "--smoke-test"], check=True, timeout=75, env=env)
     if WIN:
+        extension(folder)
         shutil.make_archive(str(dist/"Paper-Translate-Windows-x64"),"zip",scratch,folder.name)
     else:
         resources = folder / "Contents/Resources"

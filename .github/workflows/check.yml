@@ -16,6 +16,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
+      - uses: ilammy/msvc-dev-cmd@v1
       - uses: astral-sh/setup-uv@v7
       - name: Build and open WinUI
         shell: pwsh
