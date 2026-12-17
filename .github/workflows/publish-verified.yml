@@ -1,0 +1,80 @@
+name: Publish verified desktop build
+on:
+  push:
+    branches: [release/v0.4.0]
+    paths: ['.github/workflows/publish-verified.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.event.before == 'ca8224c72335e28f143404de417c8e2e8024b14c'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      SOURCE: ${{ github.event.before }}
+      BUILD: '49956129508'
+      ENGINES: '49955352997'
+      PDF: '49956509647'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.before }}
+          persist-credentials: false
+      - name: Check source commit and Windows engine tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(gh api "repos/$GH_REPO/actions/runs/$BUILD" --jq .head_sha)" = "$SOURCE"
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$SOURCE"
+          test "$(gh api "repos/$GH_REPO/actions/runs/$ENGINES" --jq .head_sha)" = "2ac07dcdbfb950c70b4444d2baf7a695d617ca4c"
+          test "$(gh api "repos/$GH_REPO/actions/runs/$PDF" --jq .head_sha)" = "486919710ec1a5828a1c48e3c00aa86602b28153"
+          for run in "$BUILD" "$ENGINES" "$PDF"; do
+            test "$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .conclusion)" = success
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD }}
+          path: packages
+      - name: Verify the locally signed Apple Silicon archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mac=packages/Paper-Translate-macOS-arm64.tar.gz
+          : > "$mac"
+          for blob in 8412d83a69934f15bdcb06b140e24271a889bcdd 82529df3412e456171c1d589d77d89a75294a435 e42c5cdfc36d2c9b6442422b1630192cd858045a fbbeca371161921875493668f57f3b1b61683642 9521fea09d5d622c7b1a38e9ff82b0d1d7315096 344f4b0b68bdc2ebaee4b11cf977eeb301b5459e c0b59947e50fe0a5dfaeb412f1ae2614cbf007e3; do
+            gh api -H "Accept: application/vnd.github.raw+json" "repos/$GH_REPO/git/blobs/$blob" >> "$mac"
+          done
+          echo "95081fa035904e229f1cc786645a7f3aaf37a0c1263041e69df1cc68673d6cc7  $mac" | sha256sum -c -
+          tar -xOzf "$mac" 'Paper Translate.app/Contents/Info.plist' | grep -F '<string>0.4.0</string>'
+          unzip -tq packages/Paper-Translate-Windows-x64.zip
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          from tarfile import open as open_tar
+          with open_tar('packages/Paper-Translate-macOS-arm64.tar.gz') as mac, ZipFile('packages/Paper-Translate-Windows-x64.zip') as win:
+              for expected in ['Paper Translate.exe', 'ui/PaperTranslate.exe', 'Explorer.msix', 'python/python.exe']:
+                  assert win.getinfo('Paper Translate/'+expected).file_size > 0
+              assert not any(f.endswith('/config.json') for f in win.namelist()+mac.getnames())
+              for f in [Path('runtime.py'), Path('README.md'), Path('THIRD_PARTY_NOTICES.md'), *Path('.').glob('requirements*.txt'),*Path('work').glob('*.py')]:
+                  if f.name.startswith('test_'):
+                      continue
+                  data = f.read_bytes().replace(b'\r\n', b'\n')
+                  a = mac.extractfile('Paper Translate.app/Contents/Resources/'+str(f)).read()
+                  b = win.read('Paper Translate/'+str(f))
+                  assert data == a.replace(b'\r\n', b'\n') == b.replace(b'\r\n', b'\n'), f
+          PY
+      - name: Publish both packages from the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum packages/*
+          gh release create v0.4.0 packages/Paper-Translate-Windows-x64.zip packages/Paper-Translate-macOS-arm64.tar.gz --target "$SOURCE" --latest --title "Paper Translate v0.4.0" --notes-file release-notes/v0.4.0.md
