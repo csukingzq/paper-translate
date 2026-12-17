@@ -1,0 +1,53 @@
+<Window x:Class="PaperTranslate.MainWindow" Title="Paper Translate"
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Grid x:Name="Surface" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
+      <Grid MaxWidth="660" Padding="28,22,28,24" RowSpacing="20">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Button x:Name="Picker" Height="160" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="14"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" AllowDrop="True"
+            DragOver="OnDrag" Drop="OnDrop" Click="Choose" AutomationProperties.Name="选择 PDF 文件">
+          <StackPanel Spacing="6" HorizontalAlignment="Stretch">
+            <Grid Width="48" Height="48" CornerRadius="14" Background="#17079782" Margin="0,0,0,4">
+              <FontIcon Glyph="&#xE898;" FontSize="23" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+            </Grid>
+            <TextBlock x:Name="FileName" Text="选择 PDF 文件" FontSize="18" FontWeight="SemiBold"
+                TextAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="FileHint" Text="或将文件拖到这里" TextAlignment="Center" FontSize="13"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          </StackPanel>
+        </Button>
+        <Grid Grid.Row="1" ColumnSpacing="20">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+          <TextBox x:Name="Pages" Header="页码" PlaceholderText="全部" ToolTipService.ToolTip="例如 1,3-5"/>
+          <ComboBox x:Name="Format" Grid.Column="1" Header="输出" HorizontalAlignment="Stretch">
+            <x:String>中文译文</x:String><x:String>双语对照</x:String><x:String>两种都要</x:String>
+          </ComboBox>
+        </Grid>
+        <StackPanel Grid.Row="2" Spacing="8">
+          <ProgressBar x:Name="Meter" Visibility="Collapsed"/>
+          <TextBlock x:Name="Status" Text="译文保存在原文件旁" FontSize="13"
+              Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"
+              AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+        <Grid Grid.Row="3">
+          <Button x:Name="Settings" Click="Configure" Style="{StaticResource SubtleButtonStyle}">
+            <StackPanel Orientation="Horizontal" Spacing="7">
+              <FontIcon Glyph="&#xE713;" FontSize="16"/><TextBlock Text="设置"/>
+            </StackPanel>
+          </Button>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
+            <Button x:Name="OpenResult" Visibility="Collapsed" Click="OpenFile" Content="打开译文"/>
+            <Button x:Name="Start" Style="{StaticResource AccentButtonStyle}" MinWidth="118"
+                Click="RunOrStop" Content="开始翻译"/>
+          </StackPanel>
+        </Grid>
+      </Grid>
+    </ScrollViewer>
+  </Grid>
+</Window>

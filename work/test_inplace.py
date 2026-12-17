@@ -108,6 +108,69 @@ class PageReading(unittest.TestCase):
             self.assertEqual(a.source,'We measured the {M1} microscope.')
             self.assertEqual(b.source,'The microscope is {M1}.')
 
+    def test_short_continuation_before_display_follows_column_edge(self):
+        with pdf.open() as doc:
+            doc.new_page()
+            doc.new_page()
+            tail = Region('plain text',pdf.Rect(310,700,535,733),size=10,
+                          source='The following coefficients depend on the coeffi-')
+            head = Region('plain text',pdf.Rect(60,110,121,122),size=10,
+                          rows=[[]],source='cients given by:')
+            body = Region('plain text',pdf.Rect(60,200,285,350),size=10,
+                          source='Here we derive the result.')
+            other = Region('plain text',pdf.Rect(310,109,535,130),size=10,
+                           source='cients from {M1}.')
+            join_page_breaks({0:[tail],1:[other,body,head]},doc)
+            self.assertTrue(tail.source.endswith('coefficients'))
+            self.assertEqual(head.source,'given by:')
+            self.assertEqual(other.source,'cients from {M1}.')
+
+    def test_short_line_without_matching_column_or_adjacent_page(self):
+        from object_translate import split_sentences
+        with pdf.open() as doc:
+            for _ in range(3):
+                doc.new_page()
+            tail = Region('plain text',pdf.Rect(310,700,535,733),size=10,source='These coeffi-')
+            head = Region('plain text',pdf.Rect(60,110,121,122),size=10,
+                          rows=[[]],source='cients include:')
+            body = Region('plain text',pdf.Rect(60,210,285,340),size=10,source='More text.')
+            self.assertFalse(list(split_sentences({0:[tail],1:[head]},doc)))
+            self.assertFalse(list(split_sentences({0:[tail],2:[head,body]},doc)))
+            self.assertEqual(len(list(split_sentences({0:[tail],1:[head,body]},doc))),1)
+            join_page_breaks({0:[tail],1:[head,body]},doc)
+            self.assertEqual(head.source,'cients include:')
+
+    def test_parallel_math_lists_need_matching_arity(self):
+        from object_translate import parallel_lists
+        def token(s):
+            return Vector('math',[Glyph(c,0,0,10,'CM',pdf.Rect()) for c in s],0)
+        s = 'Here {M1} are functions of {M2}, {M3}, and {M4} are constants.'
+        r = Region('plain text',pdf.Rect(),source=s,objects=list(map(token,['a,b,c','x','y,z','u,v'])))
+        self.assertEqual(parallel_lists(r),s.replace('{M3},','{M3};'))
+        self.assertEqual(r.source,s)
+        for term in ('y','f(y,z)','x+y,z'):
+            r.objects[2] = token(term)
+            self.assertEqual(parallel_lists(r),s)
+
+    def test_trailing_modifier_after_false_full_stop(self):
+        from object_translate import translate_breaks
+        with pdf.open() as doc:
+            doc.new_page()
+            doc.new_page()
+            a = Region('plain text',pdf.Rect(300,620,530,735),size=10,
+                       source='We measured scattering',translated='我们测量了散射。')
+            b = Region('plain text',pdf.Rect(60,84,290,155),size=10,
+                       source='by a sphere. The result follows.',translated='由球体。结果如下。')
+            tr = Mock()
+            tr.llm_translate.return_value = '我们测量了 | 球体的散射。结果如下。'
+            translate_breaks({0:[a],1:[b]},doc,tr)
+            self.assertEqual(a.translated+b.translated,'我们测量了球体的散射。结果如下。')
+            tr.reset_mock()
+            a.translated = '我们测量了散射。'
+            b.source = 'where'
+            translate_breaks({0:[a],1:[b]},doc,tr)
+            tr.llm_translate.assert_not_called()
+
     def test_ambiguous_intro_requires_adjacent_display(self):
         with pdf.open() as doc:
             page = doc.new_page()

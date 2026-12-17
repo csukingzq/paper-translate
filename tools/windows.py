@@ -1,0 +1,23 @@
+"""Build the .NET WinUI desktop frontend alongside the relocatable engine."""
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+WIN = ROOT / "windows"
+
+
+def frontend(folder):
+    icon = WIN / "Paper.ico"
+    image = (WIN / "Mark.png").read_bytes()
+    icon.write_bytes(struct.pack("<HHHBBBBHHII",0,1,1,128,128,0,0,1,32,len(image),22)+image)
+    subprocess.run(["dotnet","publish",str(WIN/"PaperTranslate.csproj"),"-c","Release","-r","win-x64",
+                    "--self-contained","true","-o",str(folder/"ui")], check=True)
+    shutil.copyfile(icon,folder/"ui/Paper.ico")
+    launcher = folder / "Paper Translate.exe"
+    csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    subprocess.run([str(csc),"/nologo","/target:winexe","/r:System.Windows.Forms.dll",
+                    "/win32icon:"+str(icon),"/out:"+str(launcher),str(ROOT/"tools/Launcher.cs")],check=True)
+    return launcher

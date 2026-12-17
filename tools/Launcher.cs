@@ -3,33 +3,31 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("0.3.2.16")]
-[assembly: System.Reflection.AssemblyFileVersion("0.3.2.16")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.3.2")]
-
+[assembly: System.Reflection.AssemblyVersion("0.4.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.4.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.4.0")]
 class Launcher {
     [STAThread]
     static int Main(string[] args) {
         string root = AppDomain.CurrentDomain.BaseDirectory;
-        bool smoke = Array.IndexOf(args, "--smoke-test") >= 0;
         try {
-            var info = new ProcessStartInfo(Path.Combine(root, "python", "pythonw.exe"));
+            var info = new ProcessStartInfo(Path.Combine(root,"ui","Paper Translate.exe"));
             info.WorkingDirectory = root;
-            info.Arguments = "-s -B desktop.py" + (smoke ? " --smoke-test" : "");
             info.UseShellExecute = false;
             info.EnvironmentVariables.Remove("PYTHONHOME");
             info.EnvironmentVariables.Remove("PYTHONPATH");
-            info.EnvironmentVariables.Remove("PAPER_TRANSLATE_FILE");
-            if (!smoke && args.Length == 2 && args[0] == "--translate" &&
-                    String.Equals(Path.GetExtension(args[1]), ".pdf", StringComparison.OrdinalIgnoreCase)) {
-                info.EnvironmentVariables["PAPER_TRANSLATE_FILE"] = Path.GetFullPath(args[1]);
+            if (args.Length==1 && args[0]=="--smoke-test") info.Arguments="--smoke-test";
+            else if (args.Length==2 && args[0]=="--translate" &&
+                     String.Equals(Path.GetExtension(args[1]), ".pdf", StringComparison.OrdinalIgnoreCase)
+                     && File.Exists(args[1])) {
+                info.Arguments="--translate \""+Path.GetFullPath(args[1])+"\"";
             }
-            using (var app = Process.Start(info)) {
+            using (var app=Process.Start(info)) {
                 app.WaitForExit();
                 return app.ExitCode;
             }
         } catch (Exception error) {
-            MessageBox.Show(error.Message, "Paper Translate");
+            MessageBox.Show(error.Message,"Paper Translate");
             return 1;
         }
     }

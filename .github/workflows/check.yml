@@ -1,0 +1,42 @@
+name: Windows verification
+on:
+  push:
+    branches: [verify/v0.4.0]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      PAPER_TEST_IMAGE: ${{ github.workspace }}\preview.png
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: astral-sh/setup-uv@v7
+      - name: Build and open WinUI
+        shell: pwsh
+        run: |
+          uv python install 3.12.13
+          $py = uv python find --managed-python 3.12.13
+          & $py -I tools/build.py
+          if ($LASTEXITCODE) {
+            Get-Content "$env:TEMP/pt-smoke-error.txt" -ErrorAction SilentlyContinue
+            exit 1
+          }
+      - name: Check window
+        shell: pwsh
+        if: always()
+        run: |
+          if (Test-Path preview.png) {
+            $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($env:PAPER_TEST_IMAGE))
+            for ($i=0;$i -lt $b.Length;$i+=2000) {Write-Host ("winimg " + $b.Substring($i,[Math]::Min(2000,$b.Length-$i)))}
+          } else {throw "Missing preview"}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*.zip
+          if-no-files-found: error

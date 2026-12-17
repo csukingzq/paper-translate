@@ -13,7 +13,7 @@ from cli import exclusive
 from engine_config import model_config, output_format
 
 WINDOWS = os.name == "nt"
-PROFILE = "Paper Translate 0.3.2" if (APP/"preview").is_file() else "Paper Translate"
+PROFILE = "Paper Translate 0.4.0" if (APP/"preview").is_file() else "Paper Translate"
 DATA = Path(os.environ.get("PAPER_TRANSLATE_HOME") or (
     Path(os.environ["LOCALAPPDATA"]) / "Paper Translate" if WINDOWS else
     Path.home() / "Library/Application Support" / PROFILE))

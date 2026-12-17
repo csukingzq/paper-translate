@@ -6,3 +6,7 @@ build/
 .venv*/
 .DS_Store
 config.json
+windows/obj/
+windows/bin/
+windows/Paper.ico
+windows/Paper.png

@@ -1,0 +1,74 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using System.Text.Json.Nodes;
+
+namespace PaperTranslate;
+
+public sealed partial class MainWindow
+{
+    private async void Configure(object sender, RoutedEventArgs e)
+    {
+        try { await EditSettings(); } catch(Exception ex) { Status.Text=ex.Message; }
+    }
+    private async Task<bool> EditSettings()
+    {
+        var engineChoice=new ComboBox { Header="翻译引擎", ItemsSource=new[] {
+            "PDF2zh","扫描件 · MinerU","公式保护与原位翻译" }, SelectedIndex=Mode,
+            HorizontalAlignment=HorizontalAlignment.Stretch };
+        var address=new TextBox { Header="接口地址", Text=(string?)config["base_url"] ?? "https://api.deepseek.com/v1" };
+        var model=new TextBox { Header="模型名称", Text=(string?)config["model"] ?? "" };
+        var secret=new PasswordBox { Header="API 密钥", Password=(string?)config["api_key"] ?? "" };
+        var menu=new ToggleSwitch { Header="PDF 右键翻译", IsOn=Explorer.Enabled, OnContent="开启", OffContent="关闭" };
+        var note=new TextBlock { Text=Explorer.Status(), FontSize=12, Opacity=.76, TextWrapping=TextWrapping.Wrap };
+        var modern=new Button { Content="启用 Windows 11 一级菜单", Visibility=Explorer.ModernAvailable? Visibility.Visible:Visibility.Collapsed };
+        var cache=new Button { Content="文档缓存" };
+        var error=new TextBlock { TextWrapping=TextWrapping.Wrap, Visibility=Visibility.Collapsed };
+        var panel=new StackPanel { Spacing=12, MinWidth=286, Children={engineChoice,address,model,secret,menu,note,modern,cache,error} };
+        var dialog=new ContentDialog { Title="设置", XamlRoot=Surface.XamlRoot, Content=panel,
+            PrimaryButtonText="保存", CloseButtonText="取消", DefaultButton=ContentDialogButton.Primary };
+        bool showCache=false;
+        cache.Click+=(_,_)=>{ showCache=true; dialog.Hide(); };
+        menu.Toggled+=(_,_)=>{ modern.IsEnabled=menu.IsOn; };
+        modern.IsEnabled=menu.IsOn;
+        modern.Click+=async (_,_)=>{
+            modern.IsEnabled=false;
+            try { note.Text=await Explorer.InstallModern(); }
+            catch(Exception ex) { note.Text=ex.Message; }
+            finally { modern.IsEnabled=true; }
+        };
+        dialog.PrimaryButtonClick+=async (_,args)=>{
+            var deferral=args.GetDeferral();
+            try
+            {
+                var next=new JsonObject { ["settingsVersion"]=2,["base_url"]=address.Text.Trim(),
+                    ["model"]=model.Text.Trim(),["api_key"]=secret.Password.Trim(),
+                    ["objectLayout"]=engineChoice.SelectedIndex==2,["recognition"]=engineChoice.SelectedIndex==1,
+                    ["outputFormat"]=formats[Math.Max(0,Format.SelectedIndex)] };
+                await engine.Send(new(){["operation"]="save",["settings"]=next.DeepClone()});
+                config=next;
+                Explorer.Set(menu.IsOn);
+            }
+            catch(Exception ex) { args.Cancel=true;error.Visibility=Visibility.Visible;error.Text=ex.Message; }
+            finally { deferral.Complete(); }
+        };
+        var saved=await dialog.ShowAsync()==ContentDialogResult.Primary;
+        if (showCache) await ShowCache();
+        return saved;
+    }
+    private async Task ShowCache()
+    {
+        var rows=(await engine.Send(new(){["operation"]="cacheList"}))["entries"]!.AsArray();
+        var list=new ListView {MaxHeight=280, MinWidth=280};
+        foreach(var r in rows)
+            list.Items.Add($"{r!["name"]}   {(double)r["bytes"]!/1048576:F1} MB");
+        var dlg=new ContentDialog { XamlRoot=Surface.XamlRoot,Title="文档缓存",
+            Content=rows.Count>0 ? list : "暂无缓存",CloseButtonText="关闭",
+            PrimaryButtonText="清理选中项",IsPrimaryButtonEnabled=false };
+        list.SelectionChanged+=(_,_)=>dlg.IsPrimaryButtonEnabled=list.SelectedIndex>=0;
+        if (await dlg.ShowAsync()!=ContentDialogResult.Primary) return;
+        var confirm=new ContentDialog { XamlRoot=Surface.XamlRoot, Title="清理这份文档的缓存？",
+            Content="下次翻译可能需要重新调用翻译接口。", PrimaryButtonText="清理",CloseButtonText="取消" };
+        if (await confirm.ShowAsync()==ContentDialogResult.Primary)
+            await engine.Send(new(){["operation"]="cacheClear",["identity"]=(string?)rows[list.SelectedIndex]!["id"]});
+    }
+}
