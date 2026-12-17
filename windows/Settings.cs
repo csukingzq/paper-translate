@@ -20,17 +20,21 @@ public sealed partial class MainWindow
         var secret=new PasswordBox { Header="API 密钥", Password=(string?)config["api_key"] ?? "" };
         var menu=new CheckBox { Content="在 PDF 右键菜单中显示「翻译 PDF」", IsThreeState=false, IsChecked=Explorer.Enabled };
         var note=new TextBlock { Text=Explorer.Status(), FontSize=12, Opacity=.76, TextWrapping=TextWrapping.Wrap };
-        var modern=new Button { Content="启用 Windows 11 一级菜单", Visibility=Explorer.ModernAvailable? Visibility.Visible:Visibility.Collapsed };
+        var modern=new Button { Content="启用一级菜单（需要管理员确认）", Visibility=Explorer.ModernAvailable? Visibility.Visible:Visibility.Collapsed };
         var cache=new Button { Content="文档缓存" };
         var error=new TextBlock { TextWrapping=TextWrapping.Wrap, Visibility=Visibility.Collapsed };
-        var system=new StackPanel { Spacing=6, Children={menu,note,modern} };
+        var system=new StackPanel { Spacing=6, Padding=new Thickness(4), Children={menu,note,modern} };
         var panel=new StackPanel { Spacing=14, MinWidth=300, Children={system,engineChoice,address,model,secret,cache,error} };
         var dialog=new ContentDialog { Title="设置", XamlRoot=Surface.XamlRoot, Content=new ScrollViewer { Content=panel, MaxHeight=Math.Max(150,Surface.ActualHeight-180) },
             PrimaryButtonText="保存", CloseButtonText="关闭", DefaultButton=ContentDialogButton.Primary };
         bool showCache=false;
         cache.Click+=(_,_)=>{ showCache=true; dialog.Hide(); };
         // Shell integration is a per-user preference, independent of API validation.
-        menu.Click+=(_,_)=>{
+        bool changing=false;
+        void Toggle(object source,RoutedEventArgs ev)
+        {
+            if(changing) return;
+            changing=true;
             try
             {
                 Explorer.Set(menu.IsChecked==true);
@@ -39,11 +43,20 @@ public sealed partial class MainWindow
             catch(Exception ex) { note.Text=ex.Message; }
             menu.IsChecked=Explorer.Enabled;
             modern.IsEnabled=Explorer.Enabled;
-        };
+            changing=false;
+        }
+        menu.Checked+=Toggle;
+        menu.Unchecked+=Toggle;
         modern.IsEnabled=Explorer.Enabled;
         modern.Click+=async (_,_)=>{
             modern.IsEnabled=false;
-            try { note.Text=await Explorer.InstallModern(); }
+            try
+            {
+                note.Text="正在安装未签名的资源管理器扩展，可在系统提示中取消。";
+                note.Text=await Explorer.InstallModern();
+            }
+            catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode==1223)
+            { note.Text=Explorer.Status(); }
             catch(Exception ex) { note.Text=ex.Message; }
             finally { modern.IsEnabled=true; }
         };
@@ -65,10 +78,18 @@ public sealed partial class MainWindow
         {
             // An isolated empty profile is used by the CI window test.
             address.Text=""; secret.Password=""; model.Text="";
-            menu.IsChecked=true;
-            note.Text="已开启 · 右键单个 PDF 即可翻译";
             var showing=dialog.ShowAsync();
-            await Task.Delay(900);
+            await Task.Delay(700);
+            if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS")=="true" && Explorer.Enabled)
+            {
+                menu.IsChecked=false;
+                if (Explorer.Enabled) throw new IOException("菜单未关闭");
+                Explorer.Ensure();
+                if (Explorer.Enabled) throw new IOException("未保留关闭设置");
+                menu.IsChecked=true;
+                if (!Explorer.Enabled) throw new IOException("菜单未启用");
+                await Task.Delay(350);
+            }
             await Snapshot(system,"PAPER_TEST_SETTINGS_IMAGE");
             dialog.Hide();
             await showing;

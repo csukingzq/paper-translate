@@ -39,8 +39,9 @@ def run():
     with zipfile.ZipFile(app/"Explorer.msix") as z:
         z.extract("Translate.dll",base)
     exe=app/"Paper Translate.exe"
-    os.environ["PAPER_TRANSLATE_HOME"]=str(base/"profile")
+    os.environ["PAPER_TRANSLATE_HOME"]=str(Path(os.environ["LOCALAPPDATA"])/"Paper Translate")
     os.environ.pop("PAPER_TEST_IMAGE",None)
+    runtime=(app/"runtime.py").read_bytes()
     # Test only the transport here. The engine and original runtime are
     # tested separately; never publish this instrumented extraction.
     (app/"runtime.py").write_text("""import json,sys,pathlib
@@ -49,7 +50,7 @@ p=pathlib.Path(r['pdf'])
 p.with_suffix('.json').write_text(json.dumps([r['pdf'],r['objectLayout'],r['outputFormat']]))
 print(json.dumps({'type':'result','value':{'output':str(p)}}))
 """)
-    home=base/"profile"
+    home=Path(os.environ["PAPER_TRANSLATE_HOME"])
     home.mkdir()
     (home/"config.json").write_text(json.dumps(dict(base_url="http://127.0.0.1",model="test",api_key="fixture")))
     first=subprocess.Popen([str(exe)])
@@ -59,7 +60,13 @@ print(json.dumps({'type':'result','value':{'output':str(p)}}))
     print("First launch registered per-user PDF verb",flush=True)
     subprocess.run(["cl","/nologo","/EHsc","/utf-8",str(ROOT/"windows/MenuProbe.cpp"),
                     "/link","shell32.lib","ole32.lib"],cwd=base,check=True)
-    for name in ("classic","native"):
+    register=subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",
+        "$ErrorActionPreference='Stop'; Add-AppxPackage -Path (Join-Path $pwd 'Explorer.msix') -AllowUnsigned; "
+        "(Get-AppxPackage Csukingzq.PaperTranslate.Explorer).PackageFullName"],cwd=app)
+    print("Windows MSIX registration exit",register.returncode,flush=True)
+    choices=["classic","native"]
+    if register.returncode==0: choices.append("registered")
+    for name in choices:
         pdf=base/(name+" 中文 (1) & 2.pdf")
         pdf.write_bytes(b"%PDF-1.4\n%%EOF")
         if name=="classic":
@@ -67,11 +74,16 @@ print(json.dumps({'type':'result','value':{'output':str(p)}}))
             open_file.restype=ctypes.c_void_p
             assert open_file(None,"PaperTranslate",str(pdf),None,None,1)>32
         else:
-            subprocess.run([str(base/"MenuProbe.exe"),str(base/"Translate.dll"),str(pdf)],check=True)
+            subprocess.run([str(base/"MenuProbe.exe"),"--registered" if name=="registered" else str(base/"Translate.dll"),str(pdf)],check=True)
         target=pdf.with_suffix(".json")
         wait_for(target.exists)
         assert json.loads(target.read_text())==[str(pdf),True,"mono"]
         print(name,"PDF path, engine and output verified",flush=True)
+    (app/"runtime.py").write_bytes(runtime)
+    if os.environ.get("PAPER_TEST_SETTINGS_IMAGE"):
+        subprocess.run([str(exe),"--smoke-test"],check=True,timeout=45)
+        assert registered()
+        print("Native checkbox opt-out, relaunch and opt-in verified")
     subprocess.run(["taskkill","/im","PaperTranslate.exe","/T","/F"],capture_output=True)
     first.wait(timeout=15)
 

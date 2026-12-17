@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 25
     env:
       PAPER_TEST_IMAGE: ${{ github.workspace }}\preview.png
-      PAPER_TEST_SETTINGS_IMAGE: ${{ github.workspace }}\settings.png
+      IMAGE_FOR_SETTINGS: ${{ github.workspace }}\settings.png
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
@@ -29,6 +29,10 @@ jobs:
             Get-Content "$env:TEMP/pt-smoke-error.txt" -ErrorAction SilentlyContinue
             exit 1
           }
+      - name: Verify PDF activation from the archive
+        env:
+          PAPER_TEST_SETTINGS_IMAGE: ${{ env.IMAGE_FOR_SETTINGS }}
+        run: python tools/check_windows.py
       - name: Check window
         shell: pwsh
         if: always()
@@ -38,7 +42,7 @@ jobs:
             for ($i=0;$i -lt $b.Length;$i+=2000) {Write-Host ("winimg " + $b.Substring($i,[Math]::Min(2000,$b.Length-$i)))}
           } else {throw "Missing preview"}
           if (Test-Path settings.png) {
-            $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($env:PAPER_TEST_SETTINGS_IMAGE))
+            $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($env:IMAGE_FOR_SETTINGS))
             for ($i=0;$i -lt $b.Length;$i+=2000) {Write-Host ("setimg " + $b.Substring($i,[Math]::Min(2000,$b.Length-$i)))}
           }
       - uses: actions/upload-artifact@v4
@@ -46,5 +50,3 @@ jobs:
           name: windows
           path: dist/*.zip
           if-no-files-found: error
-      - name: Verify PDF activation from the archive
-        run: python tools/check_windows.py

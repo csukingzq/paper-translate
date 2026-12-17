@@ -20,7 +20,8 @@ internal static class Explorer
 
     public static void Ensure()
     {
-        if (!Enabled && (int?)Read(Prefs,"ExplorerMenu")!=0) Set(true);
+        if ((int?)Read(Prefs,"ExplorerMenu")!=0 &&
+            (!Enabled || (string?)Read(Prefs,"Executable")!=Exe)) Set(true);
     }
     public static void Set(bool enabled)
     {
@@ -47,12 +48,17 @@ internal static class Explorer
 
     public static async Task<string> InstallModern()
     {
-        if(!Enabled) return "请先保存右键翻译设置。";
+        if (!Enabled) return "请先启用右键翻译。";
+        // Only this explicit opt-in installs the packaged shell extension.
+        // The translator and file handlers run as the current user.
+        var package=Path.Combine(Bridge.Root,"Explorer.msix");
+        if (!File.Exists(package)) return "找不到 Explorer.msix，请完整解压软件包。";
+        var literal=package.Replace("'","''");
+        var cmd="$ErrorActionPreference='Stop'; Add-AppxPackage -Path '"+literal+"' -AllowUnsigned";
         var info=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"))
         {
-            WorkingDirectory=Bridge.Root,UseShellExecute=false, CreateNoWindow=true,
-            ArgumentList={"-NoProfile","-NonInteractive","-Command",
-                "$ErrorActionPreference='Stop'; Add-AppxPackage -Path (Join-Path $pwd 'Explorer.msix') -AllowUnsigned"}
+            WorkingDirectory=Environment.SystemDirectory, UseShellExecute=true, Verb="runas",
+            ArgumentList={"-NoProfile","-NonInteractive","-Command",cmd}
         };
         using var process=Process.Start(info)!;
         await process.WaitForExitAsync();
