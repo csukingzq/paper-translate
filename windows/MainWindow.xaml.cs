@@ -27,7 +27,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Paper.ico"));
         var dpi = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
-        AppWindow.ResizeClient(new Windows.Graphics.SizeInt32((int)(528*dpi), (int)(425*dpi)));
+        AppWindow.ResizeClient(new Windows.Graphics.SizeInt32((int)(528*dpi), (int)(389*dpi)));
         AppWindow.Closing += (_, e) =>
         {
             if (!busy) return;
@@ -59,7 +59,9 @@ public sealed partial class MainWindow : Window
             if (Smoke)
             {
                 await Task.Delay(1100);
-                await Snapshot();
+                await Snapshot(Surface, "PAPER_TEST_IMAGE");
+                if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PAPER_TEST_SETTINGS_IMAGE")))
+                    await EditSettings();
                 var response = await engine.Send(new() { ["operation"]="cacheList" });
                 if (response["entries"] == null) throw new IOException("缓存接口不可用");
                 Close();
@@ -84,12 +86,12 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task Snapshot()
+    private async Task Snapshot(UIElement content, string variable)
     {
-        var target = Environment.GetEnvironmentVariable("PAPER_TEST_IMAGE");
+        var target = Environment.GetEnvironmentVariable(variable);
         if (string.IsNullOrEmpty(target)) return;
         var image = new RenderTargetBitmap();
-        await image.RenderAsync(Surface);
+        await image.RenderAsync(content);
         using var stream = File.Create(target);
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId,stream.AsRandomAccessStream());
         encoder.SetPixelData(BitmapPixelFormat.Bgra8,BitmapAlphaMode.Premultiplied,

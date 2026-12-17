@@ -23,8 +23,9 @@ public sealed partial class MainWindow
         var modern=new Button { Content="启用 Windows 11 一级菜单", Visibility=Explorer.ModernAvailable? Visibility.Visible:Visibility.Collapsed };
         var cache=new Button { Content="文档缓存" };
         var error=new TextBlock { TextWrapping=TextWrapping.Wrap, Visibility=Visibility.Collapsed };
-        var panel=new StackPanel { Spacing=12, MinWidth=286, Children={engineChoice,address,model,secret,menu,note,modern,cache,error} };
-        var dialog=new ContentDialog { Title="设置", XamlRoot=Surface.XamlRoot, Content=panel,
+        var system=new StackPanel { Spacing=6, Children={menu,note,modern} };
+        var panel=new StackPanel { Spacing=14, MinWidth=300, Children={system,engineChoice,address,model,secret,cache,error} };
+        var dialog=new ContentDialog { Title="设置", XamlRoot=Surface.XamlRoot, Content=new ScrollViewer { Content=panel, MaxHeight=Math.Max(150,Surface.ActualHeight-180) },
             PrimaryButtonText="保存", CloseButtonText="关闭", DefaultButton=ContentDialogButton.Primary };
         bool showCache=false;
         cache.Click+=(_,_)=>{ showCache=true; dialog.Hide(); };
@@ -60,6 +61,19 @@ public sealed partial class MainWindow
             catch(Exception ex) { args.Cancel=true;error.Visibility=Visibility.Visible;error.Text=ex.Message; }
             finally { deferral.Complete(); }
         };
+        if (Smoke)
+        {
+            // An isolated empty profile is used by the CI window test.
+            address.Text=""; secret.Password=""; model.Text="";
+            menu.IsChecked=true;
+            note.Text="已开启 · 右键单个 PDF 即可翻译";
+            var showing=dialog.ShowAsync();
+            await Task.Delay(900);
+            await Snapshot(system,"PAPER_TEST_SETTINGS_IMAGE");
+            dialog.Hide();
+            await showing;
+            return false;
+        }
         var saved=await dialog.ShowAsync()==ContentDialogResult.Primary;
         if (showCache) await ShowCache();
         return saved;

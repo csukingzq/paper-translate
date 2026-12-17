@@ -89,8 +89,8 @@ public:
     IFACEMETHODIMP EnumSubCommands(IEnumExplorerCommand** items) override { *items=nullptr;return E_NOTIMPL; }
 };
 CoCreatableClass(TranslateCommand);
-#pragma comment(linker, "/export:DllGetClassObject")
-#pragma comment(linker, "/export:DllCanUnloadNow")
+#pragma comment(linker, "/export:DllGetClassObject,PRIVATE")
+#pragma comment(linker, "/export:DllCanUnloadNow,PRIVATE")
 STDAPI DllGetClassObject(REFCLSID id,REFIID iid,void** result) {
     return Module<InProc>::GetModule().GetClassObject(id,iid,result);
 }

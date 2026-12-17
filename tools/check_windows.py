@@ -32,7 +32,7 @@ def wait_for(predicate, seconds=45):
 
 def run():
     assert os.environ.get("GITHUB_ACTIONS")=="true" and not registered()
-    base = Path(tempfile.mkdtemp(prefix="Paper test "))
+    base = Path(tempfile.mkdtemp(prefix="Paper test ")).resolve()
     with zipfile.ZipFile(ROOT/"dist/Paper-Translate-Windows-x64.zip") as z:
         z.extractall(base)
     app=base/"Paper Translate"
@@ -54,7 +54,8 @@ print(json.dumps({'type':'result','value':{'output':str(p)}}))
     (home/"config.json").write_text(json.dumps(dict(base_url="http://127.0.0.1",model="test",api_key="fixture")))
     first=subprocess.Popen([str(exe)])
     wait_for(registered)
-    assert registered()==f'"{exe}" --translate "%1"'
+    print("Windows command:",registered(),flush=True)
+    assert registered().endswith('" --translate "%1"') and Path(registered().split('"')[1]).samefile(exe)
     print("First launch registered per-user PDF verb",flush=True)
     subprocess.run(["cl","/nologo","/EHsc","/utf-8",str(ROOT/"windows/MenuProbe.cpp"),
                     "/link","shell32.lib","ole32.lib"],cwd=base,check=True)

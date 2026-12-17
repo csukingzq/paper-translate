@@ -13,8 +13,8 @@
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" AllowDrop="True"
             DragOver="OnDrag" Drop="OnDrop" Click="Choose" AutomationProperties.Name="选择 PDF 文件">
           <StackPanel Spacing="6" HorizontalAlignment="Stretch">
-            <Grid Width="48" Height="48" CornerRadius="14" Background="#17079782" Margin="0,0,0,4">
-              <FontIcon Glyph="&#xE898;" FontSize="23" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+            <Grid Width="48" Height="48" CornerRadius="14" Background="#1C079782" Margin="0,0,0,4">
+              <FontIcon Glyph="&#xEA90;" FontSize="24" Foreground="#0A8574"/>
             </Grid>
             <TextBlock x:Name="FileName" Text="选择 PDF 文件" FontSize="18" FontWeight="SemiBold"
                 TextAlignment="Center" TextTrimming="CharacterEllipsis"/>
@@ -43,7 +43,7 @@
           </Button>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
             <Button x:Name="OpenResult" Visibility="Collapsed" Click="OpenFile" Content="打开译文"/>
-            <Button x:Name="Start" Style="{StaticResource AccentButtonStyle}" MinWidth="118"
+            <Button x:Name="Start" Style="{StaticResource AccentButtonStyle}" MinWidth="126" Height="36" CornerRadius="7"
                 Click="RunOrStop" Content="开始翻译"/>
           </StackPanel>
         </Grid>
